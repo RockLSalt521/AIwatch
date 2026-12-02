@@ -127,7 +127,7 @@ int lcd_open(void)
     uint8_t mode = SPI_MODE_0;
     uint8_t bits_per_word = 8;
     uint8_t lsb_first = 0;
-    uint32_t speed_hz = 2000000;
+    uint32_t speed_hz = 32000000;
     if (spi_configure(fd, SPI_IOC_WR_MODE, &mode) == -1 ||
         spi_configure(fd, SPI_IOC_WR_BITS_PER_WORD, &bits_per_word) == -1 ||
         spi_configure(fd, SPI_IOC_WR_LSB_FIRST, &lsb_first) == -1 ||
