@@ -6,7 +6,11 @@
 #include "touch_port.h"
 #include "lcd.h"
 #include "services/timer/timer_service.h"
+#include "ui/components/countdown_view.h"
+#include "ui/components/focus_notice.h"
 #include "ui/screens/apps_screen.h"
+#include "ui/screens/face_screen.h"
+#include "ui/screens/focus_screen.h"
 #include "ui/screens/info_screen.h"
 #include "ui/screens/settings_screen.h"
 #include "ui/screens/timer_screen.h"
@@ -51,10 +55,18 @@ static int run_ui(int lcd_fd)
         .timeout_seconds = 30U,
     };
     struct timer_service countdown;
-    timer_service_reset(&countdown);
-    struct timer_view countdown_view = {
+    timer_service_init(&countdown, 60U * 1000U);
+    struct countdown_view timer_view = {
         .timer = &countdown,
     };
+
+    struct timer_service focus_timer;
+    timer_service_init(&focus_timer, FOCUS_DEFAULT_DURATION_MS);
+    struct focus_screen_view focus_view = {
+        .countdown = { .timer = &focus_timer },
+    };
+    struct focus_notice completion_notice = {0};
+    struct face_screen_view face_playback = {0};
     struct settings_view settings = {
         .idle = &idle,
     };
@@ -86,8 +98,13 @@ static int run_ui(int lcd_fd)
     if (touch_available) {
         lv_obj_t *info_screen = info_screen_create();
         lv_obj_t *settings_screen = settings_screen_create(&settings);
-        lv_obj_t *timer_screen = timer_screen_create(&countdown_view);
-        apps_screen_connect(screen, info_screen, settings_screen, timer_screen);
+        lv_obj_t *timer_screen = timer_screen_create(&timer_view);
+        lv_obj_t *focus_screen = focus_screen_create(&focus_view);
+        apps_screen_connect(screen, info_screen, settings_screen, timer_screen,
+                            focus_screen);
+
+        face_screen_connect(screen, &face_playback);
+        focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
     }
 
     /* 主动更新日期和时间，首帧写入成功后再点亮背光。 */
@@ -100,7 +117,19 @@ static int run_ui(int lcd_fd)
 
     /* 每轮先更新倒计时，再处理 LVGL 任务和熄屏检查。 */
     while (running && !display_state.failed) {
-        timer_screen_update(&countdown_view);
+        countdown_view_update(&timer_view);
+        focus_screen_update(&focus_view);
+
+        if (timer_service_take_completion(&focus_timer)) {
+            /* 自动唤醒屏幕，并从这次提示重新计算空闲时间。 */
+            screen_idle_start(&idle, display);
+            focus_notice_show(&completion_notice);
+        }
+        focus_notice_update(&completion_notice);
+
+        bool face_playing = face_screen_update(&face_playback, display);
+        screen_idle_set_keep_awake(&idle, display, face_playing);
+
         lvgl_loop_step(display, &idle, touch_available);
     }
 

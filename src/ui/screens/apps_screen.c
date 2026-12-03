@@ -94,7 +94,8 @@ static void add_app_button(lv_obj_t *parent, const char *glyph,
 }
 
 void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
-                         lv_obj_t *settings, lv_obj_t *timer)
+                         lv_obj_t *settings, lv_obj_t *timer,
+                         lv_obj_t *focus)
 {
     lv_obj_t *apps = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(apps, lv_color_hex(0x111822), 0);
@@ -132,11 +133,16 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_app_button(first_page, "i", "Info", 16, info);
     add_app_button(first_page, LV_SYMBOL_SETTINGS, "Settings", 128, settings);
     add_app_button(second_page, LV_SYMBOL_PLAY, "Timer", 16, timer);
+    add_app_button(second_page, "F", "Focus", 128, focus);
+
+    /* 轻点表盘本身打开 Apps。 */
+    lv_obj_set_clickable(home, true);
+    lv_obj_add_event_cb(home, switch_screen, LV_EVENT_SHORT_CLICKED, apps);
 
     /* 各应用返回同一个 Apps 页面，保留菜单滚动位置。 */
-    add_navigation_button(home, "Apps", apps);
     add_navigation_button(apps, "Back", home);
     add_navigation_button(info, "Back", apps);
     add_navigation_button(settings, "Back", apps);
     add_navigation_button(timer, "Back", apps);
+    add_navigation_button(focus, "Back", apps);
 }

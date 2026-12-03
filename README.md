@@ -4,38 +4,38 @@ AIWatch 是在 Orange Pi 3B 上运行的智能手表原型，使用 Ubuntu ARM64
 
 ## 已实现功能
 
-- **表盘**：显示日期和时间，每秒从 Linux 系统时间更新。
-- **Apps 菜单**：左右滑动切换两页，显示当前页码。从图标上起滑时翻页，轻点时打开应用。从应用返回时保留原菜单页。
-- **Info**：显示设备和触摸接口信息。
-- **Settings**：提供 15、30、60 秒三档熄屏时间，默认 30 秒。点选后立即生效，并重新计算空闲时间。
-- **Timer**：固定一分钟，支持开始、暂停、继续和重置。使用单调时钟计时，离开页面后继续倒计时。
+- **三针表盘**：显示时针、分针和秒针，底部显示数字时分和日期。轻点表盘进入 Apps，向下滑进入全屏表情。
+- **全屏表情**：约每 2 秒切换一次表情，播放期间保持亮屏。轻点返回表盘，退出后重新计算空闲时间。
+- **Apps 菜单**：第一页是 Info 和 Settings，第二页是 Timer 和 Focus。左右滑动按页吸附，从图标上起滑只翻页，轻点打开应用。应用内的 Back 返回原菜单页。
+- **Focus 专注钟**：提供 10、25、30、60 分钟四档，默认 25 分钟。支持开始、暂停、继续和重置，离开页面后继续计时。运行和暂停期间锁定档位，重置后恢复当前档位的完整时长。自然归零时自动亮屏，并提示一次 `Focus complete`。
+- **Timer**：独立的一分钟倒计时，支持开始、暂停、继续和重置。
+- **Settings**：提供 15、30、60 秒三档熄屏时间，默认 30 秒，点选后立即生效。
 - **熄屏唤醒**：熄屏后的第一次触摸只唤醒背光，松手后下一次触摸才操作界面。
 
 ## 目录结构
 
 ```text
 AIwatch/
-├── CMakeLists.txt            # 定义 aiwatch 和 aiwatch_ui，接入各层源码
+├── CMakeLists.txt            # 定义 aiwatch 和 aiwatch_ui
 ├── lv_conf.h                 # LVGL 配置
 ├── examples/
 │   └── lcd_first_frame.c     # LCD 硬件测试示例
 └── src/
     ├── main.c                # 独立的命令行时钟入口
-    ├── lcd.c                 # LCD 初始化、SPI 刷屏和背光控制
-    ├── lcd.h
-    ├── app/                  # 手表应用入口、生命周期和 LVGL 适配
+    ├── lcd.c
+    ├── lcd.h                 # LCD 初始化、SPI 刷屏和背光控制
+    ├── app/                  # 手表应用入口、主循环、硬件适配和熄屏管理
     ├── drivers/
-    │   └── touch/            # I²C 触摸设备读写与坐标解析
+    │   └── touch/            # I²C 触摸读写和坐标解析
     ├── services/
     │   ├── time/             # Linux 本地时间读取
-    │   └── timer/            # 倒计时状态和计时规则
+    │   └── timer/            # 可设定时长的倒计时服务
     └── ui/
-        └── screens/          # 表盘、Apps、Info、Settings 和 Timer 页面
+        ├── components/       # 共用倒计时控件、表情绘制和专注完成提示
+        └── screens/          # 表盘、Apps、Info、Settings、Timer、Focus 和 Face
 ```
 
-`src/app/app.c` 是 `aiwatch_ui` 的入口。应用层负责初始化设备和 LVGL，创建页面，运行主循环，并在退出时依次释放 LVGL、触摸设备和 LCD。
-
-驱动层负责硬件通信，服务层维护功能状态，UI 层负责控件、显示和交互。例如，Timer 服务保存剩余时间和运行状态，Timer 页面负责按钮和读数，应用主循环负责持续更新计时。
+`src/app/app.c` 是手表界面 `aiwatch_ui` 的入口，负责初始化设备和 LVGL、连接各页面、运行主循环及释放资源。Focus 和普通 Timer 各持有独立的计时状态，共用倒计时服务与显示控件。Focus 页、全屏 Face 和完成提示共用同一个表情绘制组件。
 
 顶层 CMake 定义可执行目标。`app`、`drivers`、`services` 和 `ui` 在各自的 `CMakeLists.txt` 中通过 `target_sources()` 把源文件注册到 `aiwatch_ui`。
 
@@ -75,6 +75,20 @@ sudo systemctl start aiwatch-ui.service
 ```
 
 现有开机服务运行 `/usr/local/bin/aiwatch_ui`。设备没有 RTC 备用电池，服务启动前用 `chronyc waitsync 30 1 0 1` 等待系统校时，并使用 `Asia/Shanghai` 时区。
+
+### 更新开机运行版本
+
+前台测试运行 `build/cmake-debug/aiwatch_ui`，开机服务运行 `/usr/local/bin/aiwatch_ui`。新构建通过前台实机验收后，在仓库根目录安装并启动这一版：
+
+```bash
+sudo cp -p /usr/local/bin/aiwatch_ui "/usr/local/bin/aiwatch_ui.bak.$(date +%Y%m%d-%H%M%S)" &&
+sudo systemctl stop aiwatch-ui.service &&
+sudo install -m 0755 build/cmake-debug/aiwatch_ui /usr/local/bin/aiwatch_ui &&
+sudo systemctl start aiwatch-ui.service &&
+systemctl is-active aiwatch-ui.service
+```
+
+最后一行预期输出 `active`。可通过三针表盘和下滑进入 Face 确认服务已运行新版。
 
 ## 如何新增功能
 

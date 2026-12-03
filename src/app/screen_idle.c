@@ -22,11 +22,29 @@ void screen_idle_update(struct screen_idle *idle, lv_display_t *display,
                         bool touch_available)
 {
     /* 触摸可用时才自动熄屏，确保熄屏后可以用触摸唤醒。 */
-    if (touch_available && idle->backlight_on &&
+    if (touch_available && idle->backlight_on && !idle->keep_awake &&
         lv_display_get_inactive_time(display) >= idle->timeout_seconds * 1000U) {
         set_backlight(idle, false);
     }
 }
+
+void screen_idle_set_keep_awake(struct screen_idle *idle,
+                                lv_display_t *display, bool keep_awake)
+{
+    if (idle->keep_awake == keep_awake) {
+        return;
+    }
+
+    idle->keep_awake = keep_awake;
+
+    /* 进入播放时确保亮屏，退出播放时从当前时刻重新计时。 */
+    if (keep_awake && !idle->backlight_on) {
+        screen_idle_start(idle, display);
+    } else {
+        lv_display_trigger_activity(display);
+    }
+}
+
 
 void screen_idle_set_timeout(struct screen_idle *idle, lv_display_t *display,
                              unsigned int seconds)

@@ -1,13 +1,18 @@
 #include "timer_service.h"
 
-enum { TIMER_DURATION_MS = 60000 };
+void timer_service_init(struct timer_service *timer, uint32_t duration_ms)
+{
+    timer->duration_ms = duration_ms;
+    timer_service_reset(timer);
+}
 
 void timer_service_reset(struct timer_service *timer)
 {
-    *timer = (struct timer_service){
-        .remaining_ms = TIMER_DURATION_MS,
-        .state = TIMER_SERVICE_STOPPED,
-    };
+    /* 恢复设定时长，等待下一次 Start。 */
+    timer->remaining_ms = timer->duration_ms;
+    timer->last_tick_ms = 0U;
+    timer->state = TIMER_SERVICE_STOPPED;
+    timer->completion_pending = false;
 }
 
 void timer_service_tick(struct timer_service *timer, uint32_t now_ms)
@@ -23,6 +28,7 @@ void timer_service_tick(struct timer_service *timer, uint32_t now_ms)
     if (elapsed_ms >= timer->remaining_ms) {
         timer->remaining_ms = 0U;
         timer->state = TIMER_SERVICE_STOPPED;
+        timer->completion_pending = true;
     } else {
         timer->remaining_ms -= elapsed_ms;
     }
@@ -39,9 +45,9 @@ void timer_service_toggle(struct timer_service *timer, uint32_t now_ms)
         return;
     }
 
-    /* 归零后重新装入一分钟，暂停后继续使用已有剩余时间。 */
+    /* 归零后恢复该实例的初始时长，暂停后继续使用剩余时间。 */
     if (timer->remaining_ms == 0U) {
-        timer->remaining_ms = TIMER_DURATION_MS;
+        timer->remaining_ms = timer->duration_ms;
     }
 
     timer->last_tick_ms = now_ms;
@@ -51,5 +57,13 @@ void timer_service_toggle(struct timer_service *timer, uint32_t now_ms)
 unsigned int timer_service_remaining_seconds(const struct timer_service *timer)
 {
     /* 剩余时间不足一秒时仍显示 00:01，到期才显示 00:00。 */
-    return (timer->remaining_ms + 999U) / 1000U;
+    uint32_t remaining_ms = timer->remaining_ms;
+    return remaining_ms / 1000U + (remaining_ms % 1000U != 0U ? 1U : 0U);
+}
+
+bool timer_service_take_completion(struct timer_service *timer)
+{
+    bool pending = timer->completion_pending;
+    timer->completion_pending = false;
+    return pending;
 }
