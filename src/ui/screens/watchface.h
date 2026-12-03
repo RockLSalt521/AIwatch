@@ -1,0 +1,18 @@
+#ifndef AIWATCH_WATCHFACE_H
+#define AIWATCH_WATCHFACE_H
+
+#include <stdbool.h>
+#include <lvgl/lvgl.h>
+
+struct watchface_view {
+    lv_obj_t *date_label;
+    lv_obj_t *time_label;
+};
+
+/* 创建表盘控件，并注册每秒刷新一次的定时器。 */
+bool watchface_create(lv_obj_t *screen, struct watchface_view *view);
+
+/* 首次显示前可主动刷新一次日期和时间。 */
+void watchface_refresh(struct watchface_view *view);
+
+#endif

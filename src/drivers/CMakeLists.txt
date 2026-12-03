@@ -1,0 +1,1 @@
+target_sources(aiwatch_ui PRIVATE touch/touch_i2c.c)

@@ -29,7 +29,12 @@ FetchContent_Declare(lvgl
 )
 FetchContent_MakeAvailable(lvgl)
 
-add_executable(aiwatch_ui src/watchface.c src/lcd.c)
+add_executable(aiwatch_ui src/lcd.c)
+target_include_directories(aiwatch_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_subdirectory(src/app)
+add_subdirectory(src/services)
+add_subdirectory(src/drivers)
+add_subdirectory(src/ui)
 
 set_target_properties(aiwatch_ui PROPERTIES
     C_STANDARD 17

@@ -1,0 +1,10 @@
+#ifndef AIWATCH_APPS_SCREEN_H
+#define AIWATCH_APPS_SCREEN_H
+
+#include <lvgl/lvgl.h>
+
+/* 创建 Apps 菜单，并接好表盘入口和各应用的返回路径。 */
+void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
+                         lv_obj_t *settings, lv_obj_t *timer);
+
+#endif
