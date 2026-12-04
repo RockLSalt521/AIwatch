@@ -15,7 +15,9 @@ struct settings_timeout_option {
 
 struct settings_view {
     struct screen_idle *idle;
+    const char *volume_device;
     lv_obj_t *timeout_label;
+    lv_obj_t *volume_label;
     struct settings_timeout_option options[SETTINGS_TIMEOUT_OPTION_COUNT];
 };
 

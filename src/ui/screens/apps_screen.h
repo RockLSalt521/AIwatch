@@ -6,6 +6,6 @@
 /* 创建 Apps 菜单，并接好表盘入口和各应用的返回路径。 */
 void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
                          lv_obj_t *settings, lv_obj_t *timer,
-                         lv_obj_t *focus);
+                         lv_obj_t *focus, lv_obj_t *voice);
 
 #endif

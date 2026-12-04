@@ -8,5 +8,6 @@ target_sources(aiwatch_ui PRIVATE
     screens/info_screen.c
     screens/settings_screen.c
     screens/timer_screen.c
+    screens/voice_screen.c
     screens/watchface.c
 )

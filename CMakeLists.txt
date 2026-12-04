@@ -27,10 +27,17 @@ FetchContent_Declare(lvgl
     URL https://github.com/lvgl/lvgl/releases/download/v9.6.0/lvgl-v9.6.0-lite.zip
     URL_HASH SHA256=3cbb7ddbedeb1672ad04908afe8ae290561d625d9307ea6a875d3863dae348ae
 )
+set(CONFIG_LV_USE_FREETYPE ON CACHE BOOL "Enable LVGL FreeType support")
 FetchContent_MakeAvailable(lvgl)
+target_compile_definitions(lvgl PUBLIC
+    CONFIG_LV_USE_FREETYPE=$<BOOL:${CONFIG_LV_USE_FREETYPE}>
+)
 
 add_executable(aiwatch_ui src/lcd.c)
 target_include_directories(aiwatch_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+find_package(PkgConfig REQUIRED)
+
 add_subdirectory(src/app)
 add_subdirectory(src/services)
 add_subdirectory(src/drivers)
@@ -43,4 +50,12 @@ set_target_properties(aiwatch_ui PROPERTIES
 )
 
 target_compile_options(aiwatch_ui PRIVATE -Wall -Wextra)
-target_link_libraries(aiwatch_ui PRIVATE lvgl::lvgl wiringPi)
+find_package(ALSA REQUIRED)
+pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
+
+target_link_libraries(aiwatch_ui PRIVATE
+    lvgl::lvgl
+    wiringPi
+    ALSA::ALSA
+    PkgConfig::SNDFILE
+)

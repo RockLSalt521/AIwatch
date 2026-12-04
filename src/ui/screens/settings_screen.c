@@ -1,6 +1,6 @@
 #include "settings_screen.h"
 #include "app/screen_idle.h"
-
+#include "services/audio/audio_volume.h"
 #include <stdint.h>
 #include <stdio.h>
 
@@ -23,6 +23,74 @@ static void select_timeout(lv_event_t *event)
                             option->seconds);
     update_timeout_label(view);
 }
+
+enum { VOLUME_STEP_PERCENT = 5 };
+
+static void update_volume_label(struct settings_view *view)
+{
+    unsigned int percent;
+    if (audio_volume_get_percent(view->volume_device, &percent) < 0) {
+        lv_label_set_text(view->volume_label, "Volume unavailable");
+        return;
+    }
+
+    char text[32];
+    snprintf(text, sizeof text, "Volume: %u%%", percent);
+    lv_label_set_text(view->volume_label, text);
+}
+
+static void refresh_volume(lv_event_t *event)
+{
+    update_volume_label(lv_event_get_user_data(event));
+}
+
+static void change_volume(struct settings_view *view, int step)
+{
+    unsigned int current;
+    if (audio_volume_get_percent(view->volume_device, &current) < 0) {
+        lv_label_set_text(view->volume_label, "Volume unavailable");
+        return;
+    }
+
+    int target = (int)current + step;
+    if (target < 0) {
+        target = 0;
+    } else if (target > 100) {
+        target = 100;
+    }
+
+    if (audio_volume_set_percent(view->volume_device, (unsigned int)target) < 0) {
+        lv_label_set_text(view->volume_label, "Volume change failed");
+        return;
+    }
+
+    /* 显示声卡实际设置的音量。 */
+    update_volume_label(view);
+}
+
+static void lower_volume(lv_event_t *event)
+{
+    change_volume(lv_event_get_user_data(event), -VOLUME_STEP_PERCENT);
+}
+
+static void raise_volume(lv_event_t *event)
+{
+    change_volume(lv_event_get_user_data(event), VOLUME_STEP_PERCENT);
+}
+
+static void add_volume_button(lv_obj_t *screen, struct settings_view *view,
+                              const char *text, int32_t x, lv_event_cb_t callback)
+{
+    lv_obj_t *button = lv_button_create(screen);
+    lv_obj_set_size(button, 64, 38);
+    lv_obj_align(button, LV_ALIGN_TOP_MID, x, 153);
+
+    lv_obj_t *label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_SHORT_CLICKED, view);
+}
+
 
 lv_obj_t *settings_screen_create(struct settings_view *view)
 {
@@ -49,8 +117,8 @@ lv_obj_t *settings_screen_create(struct settings_view *view)
         };
 
         lv_obj_t *button = lv_button_create(screen);
-        lv_obj_set_size(button, 128, 38);
-        lv_obj_align(button, LV_ALIGN_TOP_MID, 0, 60 + (int32_t)i * 46);
+        lv_obj_set_size(button, 64, 38);
+        lv_obj_align(button, LV_ALIGN_TOP_MID, ((int32_t)i - 1) * 72, 60);
 
         char text[16];
         snprintf(text, sizeof text, "%u s", option->seconds);
@@ -60,6 +128,16 @@ lv_obj_t *settings_screen_create(struct settings_view *view)
 
         lv_obj_add_event_cb(button, select_timeout, LV_EVENT_CLICKED, option);
     }
+
+    view->volume_label = lv_label_create(screen);
+    lv_label_set_text(view->volume_label, "Volume");
+    lv_obj_set_style_text_font(view->volume_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(view->volume_label, lv_color_hex(0xF3F4F6), 0);
+    lv_obj_align(view->volume_label, LV_ALIGN_TOP_MID, 0, 116);
+
+    add_volume_button(screen, view, "-", -40, lower_volume);
+    add_volume_button(screen, view, "+", 40, raise_volume);
+    lv_obj_add_event_cb(screen, refresh_volume, LV_EVENT_SCREEN_LOADED, view);
 
     return screen;
 }

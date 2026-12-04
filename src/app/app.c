@@ -4,6 +4,7 @@
 #include "lvgl_loop.h"
 #include "screen_idle.h"
 #include "touch_port.h"
+#include "voice_round.h"
 #include "lcd.h"
 #include "services/timer/timer_service.h"
 #include "ui/components/countdown_view.h"
@@ -14,10 +15,13 @@
 #include "ui/screens/info_screen.h"
 #include "ui/screens/settings_screen.h"
 #include "ui/screens/timer_screen.h"
+#include "ui/screens/voice_screen.h"
 #include "ui/screens/watchface.h"
 
 #include <lvgl/lvgl.h>
+#include <errno.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,7 +29,8 @@
 #include <time.h>
 #include <unistd.h>
 
-static volatile sig_atomic_t running = 1;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Exit flag must be lock-free");
+static atomic_int running = 1;
 
 /* 信号回调只通知主循环退出，资源由正常退出流程释放。 */
 static void stop_app(int signum)
@@ -33,6 +38,138 @@ static void stop_app(int signum)
     (void)signum;
     running = 0;
 }
+
+#define VOICE_TEMP_TEMPLATE "/tmp/aiwatch-voice-XXXXXX"
+#define VOICE_QUESTION_SUFFIX "/question.wav"
+#define VOICE_REPLY_SUFFIX "/reply.wav"
+
+struct voice_session {
+    struct voice_round round;
+    struct voice_screen_view view;
+    enum voice_round_state shown_state;
+    const char *reply_path;
+    char temp_dir[sizeof VOICE_TEMP_TEMPLATE];
+    char question_path[sizeof VOICE_TEMP_TEMPLATE + sizeof VOICE_QUESTION_SUFFIX - 1];
+    char generated_reply_path[sizeof VOICE_TEMP_TEMPLATE + sizeof VOICE_REPLY_SUFFIX - 1];
+};
+
+static int finish_voice_session(struct voice_session *voice)
+{
+    voice_round_request_cancel(&voice->round);
+    int status = voice_round_join(&voice->round);
+
+    /* 回收线程后，再清理本轮的录音和合成回复。 */
+    if (!voice->round.thread_active && voice->temp_dir[0] != '\0') {
+        unlink(voice->question_path);
+        unlink(voice->generated_reply_path);
+        rmdir(voice->temp_dir);
+        voice->temp_dir[0] = '\0';
+    }
+
+    return status;
+}
+
+static void start_voice_session(lv_event_t *event)
+{
+    struct voice_session *voice = lv_event_get_user_data(event);
+    if (voice->round.thread_active) {
+        return;
+    }
+
+    bool use_asr = voice_round_uses_asr(&voice->round);
+    if (!use_asr && (voice->reply_path == NULL || voice->reply_path[0] == '\0')) {
+        voice_screen_set_status(&voice->view, "Reply WAV missing", false);
+        return;
+    }
+
+    snprintf(voice->temp_dir, sizeof voice->temp_dir, "%s", VOICE_TEMP_TEMPLATE);
+    if (mkdtemp(voice->temp_dir) == NULL) {
+        voice->temp_dir[0] = '\0';
+        perror("Voice recording directory");
+        voice_screen_set_status(&voice->view, "Cannot create recording", false);
+        return;
+    }
+
+    snprintf(voice->question_path, sizeof voice->question_path, "%s%s",
+             voice->temp_dir, VOICE_QUESTION_SUFFIX);
+    snprintf(voice->generated_reply_path, sizeof voice->generated_reply_path, "%s%s",
+             voice->temp_dir, VOICE_REPLY_SUFFIX);
+
+    const char *reply_path = use_asr ? voice->generated_reply_path : voice->reply_path;
+    int status = voice_round_start(&voice->round, "plughw:CARD=Device,DEV=0",
+                                   voice->question_path, reply_path);
+    if (status < 0) {
+        finish_voice_session(voice);
+        fprintf(stderr, "Voice start failed: %d\n", status);
+        voice_screen_set_status(&voice->view, "Could not start", false);
+        return;
+    }
+
+    voice->shown_state = VOICE_ROUND_RECORDING;
+    voice_screen_show_recording(&voice->view);
+}
+
+static void finish_voice_recording(lv_event_t *event)
+{
+    struct voice_session *voice = lv_event_get_user_data(event);
+    voice_round_request_finish(&voice->round);
+}
+
+static void cancel_voice_recording(lv_event_t *event)
+{
+    struct voice_session *voice = lv_event_get_user_data(event);
+    voice_round_request_cancel(&voice->round);
+}
+
+static void update_voice_session(struct voice_session *voice)
+{
+    enum voice_round_state state = voice_round_get_state(&voice->round);
+    if (state == voice->shown_state) {
+        return;
+    }
+    voice->shown_state = state;
+
+    if (state == VOICE_ROUND_FINISHING) {
+        voice_screen_set_status(&voice->view, "Saving...", true);
+    } else if (state == VOICE_ROUND_CANCELING) {
+        voice_screen_set_status(&voice->view, "Canceling...", true);
+    } else if (state == VOICE_ROUND_TRANSCRIBING) {
+        voice_screen_set_status(&voice->view, "Transcribing...", true);
+    } else if (state == VOICE_ROUND_PREPARING_REPLY ||
+               state == VOICE_ROUND_PLAYING) {
+        const char *message = state == VOICE_ROUND_PREPARING_REPLY
+                                  ? "Preparing reply..."
+                                  : "Playing reply...";
+        voice_screen_set_status(&voice->view, message, true);
+        /* 后台发布这两个状态时，本轮转写文本已经写完。 */
+        voice_screen_set_transcript(&voice->view, voice->round.transcript);
+    } else if (state == VOICE_ROUND_DONE || state == VOICE_ROUND_FAILED ||
+               state == VOICE_ROUND_CANCELED ||
+               state == VOICE_ROUND_TRANSCRIPTION_FAILED ||
+               state == VOICE_ROUND_REPLY_FAILED) {
+        int status = finish_voice_session(voice);
+        if (status < 0 &&
+            (state != VOICE_ROUND_CANCELED || voice->round.thread_active)) {
+            fprintf(stderr, "Voice round failed: %d\n", status);
+        }
+
+        const char *message = status == 0 ? "Complete" : "Audio failed";
+        if (!voice->round.thread_active) {
+            voice_screen_set_transcript(&voice->view, voice->round.transcript);
+            if (state == VOICE_ROUND_CANCELED) {
+                message = "Ready";
+            } else if (state == VOICE_ROUND_TRANSCRIPTION_FAILED) {
+                message = status == -ENODATA ? "No speech detected"
+                                            : "Transcription failed";
+            } else if (state == VOICE_ROUND_REPLY_FAILED) {
+                message = "Reply failed";
+            }
+        }
+        voice_screen_set_status(&voice->view, message,
+                                voice->round.thread_active);
+    }
+}
+
 
 /* LVGL 和倒计时共用单调时钟，用于计算实际经过的时间。 */
 static uint32_t monotonic_ms(void)
@@ -69,6 +206,7 @@ static int run_ui(int lcd_fd)
     struct face_screen_view face_playback = {0};
     struct settings_view settings = {
         .idle = &idle,
+        .volume_device = "hw:Device",
     };
 
     lv_init();
@@ -92,6 +230,12 @@ static int run_ui(int lcd_fd)
         return EXIT_FAILURE;
     }
 
+    struct voice_session voice = {
+        .reply_path = getenv("AIWATCH_VOICE_REPLY_WAV"),
+        .shown_state = VOICE_ROUND_IDLE,
+    };
+    voice_round_init(&voice.round, getenv("AIWATCH_ASR_MODEL_DIR"));
+
     /* 触摸可用时才创建 Apps 入口并启用自动熄屏。 */
     struct touch_port touch;
     bool touch_available = touch_port_start(&touch, display, &idle);
@@ -100,8 +244,12 @@ static int run_ui(int lcd_fd)
         lv_obj_t *settings_screen = settings_screen_create(&settings);
         lv_obj_t *timer_screen = timer_screen_create(&timer_view);
         lv_obj_t *focus_screen = focus_screen_create(&focus_view);
+        lv_obj_t *voice_screen =
+            voice_screen_create(&voice.view, start_voice_session,
+                                finish_voice_recording, cancel_voice_recording,
+                                &voice);
         apps_screen_connect(screen, info_screen, settings_screen, timer_screen,
-                            focus_screen);
+                            focus_screen, voice_screen);
 
         face_screen_connect(screen, &face_playback);
         focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
@@ -130,8 +278,13 @@ static int run_ui(int lcd_fd)
         bool face_playing = face_screen_update(&face_playback, display);
         screen_idle_set_keep_awake(&idle, display, face_playing);
 
+        update_voice_session(&voice);
         lvgl_loop_step(display, &idle, touch_available);
     }
+
+    /* 先回收音频线程，再释放应用和界面资源。 */
+    finish_voice_session(&voice);
+    voice_round_deinit(&voice.round);
 
     /* LVGL 释放输入设备后，再关闭它使用的 I²C 描述符。 */
     screen_idle_stop(&idle);

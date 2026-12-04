@@ -2,6 +2,8 @@
 #define AIWATCH_LV_CONF_H
 
 #define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB565
+/* 给页面控件、字体缓存和圆角绘制预留内存。 */
+#define LV_MEM_SIZE (256U * 1024U)
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_42 1
 

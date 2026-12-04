@@ -59,12 +59,13 @@ static void update_apps_page_indicator(lv_event_t *event)
 
 /* 图标用短按打开应用，从图标上起滑时由父容器翻页。 */
 static void add_app_button(lv_obj_t *parent, const char *glyph,
-                           const char *text, int32_t x, lv_obj_t *destination)
+                           const char *text, int32_t x, int32_t y,
+                           lv_obj_t *destination)
 {
     lv_obj_t *button = lv_button_create(parent);
     lv_obj_remove_style_all(button);
     lv_obj_set_size(button, 96, 64);
-    lv_obj_align(button, LV_ALIGN_TOP_LEFT, x, 4);
+    lv_obj_align(button, LV_ALIGN_TOP_LEFT, x, y);
     lv_obj_set_scrollable(button, false);
     lv_obj_set_scroll_chain_hor(button, true);
     lv_obj_add_event_cb(button, switch_screen, LV_EVENT_SHORT_CLICKED,
@@ -95,7 +96,7 @@ static void add_app_button(lv_obj_t *parent, const char *glyph,
 
 void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
                          lv_obj_t *settings, lv_obj_t *timer,
-                         lv_obj_t *focus)
+                         lv_obj_t *focus, lv_obj_t *voice)
 {
     lv_obj_t *apps = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(apps, lv_color_hex(0x111822), 0);
@@ -130,10 +131,11 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     lv_obj_add_event_cb(pager, update_apps_page_indicator, LV_EVENT_SCROLL,
                         page_indicator);
 
-    add_app_button(first_page, "i", "Info", 16, info);
-    add_app_button(first_page, LV_SYMBOL_SETTINGS, "Settings", 128, settings);
-    add_app_button(second_page, LV_SYMBOL_PLAY, "Timer", 16, timer);
-    add_app_button(second_page, "F", "Focus", 128, focus);
+    add_app_button(first_page, "i", "Info", 16, 4, info);
+    add_app_button(first_page, LV_SYMBOL_SETTINGS, "Settings", 128, 4, settings);
+    add_app_button(second_page, LV_SYMBOL_PLAY, "Timer", 16, 4, timer);
+    add_app_button(second_page, "F", "Focus", 128, 4, focus);
+    add_app_button(second_page, "V", "Voice", 16, 76, voice);
 
     /* 轻点表盘本身打开 Apps。 */
     lv_obj_set_clickable(home, true);
@@ -145,4 +147,5 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_navigation_button(settings, "Back", apps);
     add_navigation_button(timer, "Back", apps);
     add_navigation_button(focus, "Back", apps);
+    add_navigation_button(voice, "Back", apps);
 }
