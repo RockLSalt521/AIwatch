@@ -1,6 +1,11 @@
 #include "face_screen.h"
 
-enum { FACE_EXPRESSION_INTERVAL_MS = 2000 };
+enum {
+    FACE_EXPRESSION_INTERVAL_MS = 2000,
+    FACE_BLINK_START_MS = 900,
+    FACE_BLINK_END_MS = 1080,
+    FACE_COLOR_TRANSITION_MS = 200,
+};
 
 static const enum face_expression playback_expressions[] = {
     FACE_EXPRESSION_IDLE,
@@ -50,21 +55,46 @@ void face_screen_connect(lv_obj_t *home, struct face_screen_view *view)
     lv_obj_add_event_cb(screen, switch_screen, LV_EVENT_SHORT_CLICKED, home);
 }
 
+static void animate_face_background(void *data, int32_t progress)
+{
+    struct face_screen_view *view = data;
+    lv_color_t color = lv_color_mix(view->background_to,
+                                    view->background_from,
+                                    (uint8_t)progress);
+    lv_obj_set_style_bg_color(view->face.head, color, LV_PART_MAIN);
+}
+
 bool face_screen_update(struct face_screen_view *view, lv_display_t *display)
 {
     if (view->screen == NULL ||
         lv_display_get_screen_active(display) != view->screen) {
+        if (view->playing) {
+            face_view_set_eyes_closed(&view->face, false);
+            if (lv_anim_delete(view, animate_face_background)) {
+                /* 结束渐变，避免重新进入时显示过渡中的颜色。 */
+                animate_face_background(view, LV_OPA_COVER);
+            }
+        }
         view->playing = false;
         return false;
     }
 
     uint32_t now_ms = lv_tick_get();
-    if (view->playing &&
-        now_ms - view->changed_at_ms < FACE_EXPRESSION_INTERVAL_MS) {
-        return true;
-    }
+    bool was_playing = view->playing;
+    if (was_playing) {
+        uint32_t elapsed_ms = now_ms - view->changed_at_ms;
+        if (elapsed_ms < FACE_EXPRESSION_INTERVAL_MS) {
+            enum face_expression expression =
+                playback_expressions[view->expression_index];
 
-    if (view->playing) {
+            /* 每次轮播到待机表情时，短暂闭眼一次。 */
+            bool eyes_closed = expression == FACE_EXPRESSION_IDLE &&
+                               elapsed_ms >= FACE_BLINK_START_MS &&
+                               elapsed_ms < FACE_BLINK_END_MS;
+            face_view_set_eyes_closed(&view->face, eyes_closed);
+            return true;
+        }
+
         size_t count = sizeof playback_expressions /
                        sizeof playback_expressions[0];
         view->expression_index = (view->expression_index + 1U) % count;
@@ -74,8 +104,29 @@ bool face_screen_update(struct face_screen_view *view, lv_display_t *display)
         view->playing = true;
     }
 
+    /* 切换表情前恢复睁眼，避免一轮更新跨过睁眼时刻。 */
+    face_view_set_eyes_closed(&view->face, false);
     view->changed_at_ms = now_ms;
+
+    lv_color_t previous_color =
+        lv_obj_get_style_bg_color(view->face.head, LV_PART_MAIN);
     face_view_set_expression(&view->face,
                              playback_expressions[view->expression_index]);
+
+    if (was_playing) {
+        /* 从当前底色渐变到新表情设定的底色。 */
+        view->background_from = previous_color;
+        view->background_to =
+            lv_obj_get_style_bg_color(view->face.head, LV_PART_MAIN);
+
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, view);
+        lv_anim_set_exec_cb(&animation, animate_face_background);
+        lv_anim_set_values(&animation, LV_OPA_TRANSP, LV_OPA_COVER);
+        lv_anim_set_duration(&animation, FACE_COLOR_TRANSITION_MS);
+        lv_anim_start(&animation);
+    }
+
     return true;
 }

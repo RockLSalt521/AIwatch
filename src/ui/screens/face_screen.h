@@ -12,6 +12,8 @@ struct face_screen_view {
     struct face_view face;
     uint32_t changed_at_ms;
     size_t expression_index;
+    lv_color_t background_from;
+    lv_color_t background_to;
     bool playing;
 };
 

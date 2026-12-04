@@ -82,6 +82,12 @@ lv_obj_t *face_view_create(lv_obj_t *parent, int32_t size,
     render_expression(&face, FACE_EXPRESSION_IDLE);
 
     if (view != NULL) {
+        /* 闭眼时压扁眼睛，睁开后恢复当前表情的眼睛高度。 */
+        int32_t closed_eye_height = 1 + size / 40;
+        lv_obj_set_style_height(face.left_eye, closed_eye_height,
+                                LV_STATE_USER_1);
+        lv_obj_set_style_height(face.right_eye, closed_eye_height,
+                                LV_STATE_USER_1);
         *view = face;
     }
 
@@ -97,4 +103,14 @@ void face_view_set_expression(struct face_view *view,
     }
 
     render_expression(view, expression);
+}
+
+void face_view_set_eyes_closed(struct face_view *view, bool closed)
+{
+    if (view->head == NULL) {
+        return;
+    }
+
+    lv_obj_set_state(view->left_eye, LV_STATE_USER_1, closed);
+    lv_obj_set_state(view->right_eye, LV_STATE_USER_1, closed);
 }

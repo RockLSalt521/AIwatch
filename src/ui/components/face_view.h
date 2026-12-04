@@ -1,6 +1,7 @@
 #ifndef AIWATCH_FACE_VIEW_H
 #define AIWATCH_FACE_VIEW_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <lvgl/lvgl.h>
 
@@ -25,5 +26,6 @@ lv_obj_t *face_view_create(lv_obj_t *parent, int32_t size,
                            struct face_view *view);
 void face_view_set_expression(struct face_view *view,
                                enum face_expression expression);
+void face_view_set_eyes_closed(struct face_view *view, bool closed);
 
 #endif
