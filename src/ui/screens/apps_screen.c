@@ -96,7 +96,8 @@ static void add_app_button(lv_obj_t *parent, const char *glyph,
 
 void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
                          lv_obj_t *settings, lv_obj_t *timer,
-                         lv_obj_t *focus, lv_obj_t *voice)
+                         lv_obj_t *focus, lv_obj_t *voice,
+                         lv_obj_t *heart_rate)
 {
     lv_obj_t *apps = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(apps, lv_color_hex(0x111822), 0);
@@ -136,6 +137,7 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_app_button(second_page, LV_SYMBOL_PLAY, "Timer", 16, 4, timer);
     add_app_button(second_page, "F", "Focus", 128, 4, focus);
     add_app_button(second_page, "V", "Voice", 16, 76, voice);
+    add_app_button(second_page, "H", "Heart Rate", 128, 76, heart_rate);
 
     /* 轻点表盘本身打开 Apps。 */
     lv_obj_set_clickable(home, true);
@@ -148,4 +150,5 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_navigation_button(timer, "Back", apps);
     add_navigation_button(focus, "Back", apps);
     add_navigation_button(voice, "Back", apps);
+    add_navigation_button(heart_rate, "Back", apps);
 }

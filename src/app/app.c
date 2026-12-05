@@ -6,12 +6,14 @@
 #include "touch_port.h"
 #include "voice_round.h"
 #include "lcd.h"
+#include "heart_rate_round.h"
 #include "services/timer/timer_service.h"
 #include "ui/components/countdown_view.h"
 #include "ui/components/focus_notice.h"
 #include "ui/screens/apps_screen.h"
 #include "ui/screens/face_screen.h"
 #include "ui/screens/focus_screen.h"
+#include "ui/screens/heart_rate_screen.h"
 #include "ui/screens/info_screen.h"
 #include "ui/screens/settings_screen.h"
 #include "ui/screens/timer_screen.h"
@@ -236,6 +238,22 @@ static int run_ui(int lcd_fd)
     };
     voice_round_init(&voice.round, getenv("AIWATCH_ASR_MODEL_DIR"));
 
+    struct heart_rate_round heart_rate;
+    heart_rate_round_init(&heart_rate);
+    lv_obj_t *heart_rate_screen = NULL;
+    lv_obj_t *heart_rate_status_label = NULL;
+    enum heart_rate_round_state shown_heart_rate_state = HEART_RATE_ROUND_IDLE;
+
+    static const char *const heart_rate_text[] = {
+        [HEART_RATE_ROUND_IDLE] = "No measurement",
+        [HEART_RATE_ROUND_STARTING] = "Starting sensor",
+        [HEART_RATE_ROUND_NO_CONTACT] = "Place finger",
+        [HEART_RATE_ROUND_MEASURING] = "Measuring...",
+        [HEART_RATE_ROUND_UNSTABLE] = "Signal unstable",
+        [HEART_RATE_ROUND_ERROR] = "Sensor error",
+    };
+
+
     /* 触摸可用时才创建 Apps 入口并启用自动熄屏。 */
     struct touch_port touch;
     bool touch_available = touch_port_start(&touch, display, &idle);
@@ -248,8 +266,9 @@ static int run_ui(int lcd_fd)
             voice_screen_create(&voice.view, start_voice_session,
                                 finish_voice_recording, cancel_voice_recording,
                                 &voice);
+        heart_rate_screen = heart_rate_screen_create(&heart_rate_status_label);
         apps_screen_connect(screen, info_screen, settings_screen, timer_screen,
-                            focus_screen, voice_screen);
+                            focus_screen, voice_screen, heart_rate_screen);
 
         face_screen_connect(screen, &face_playback);
         focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
@@ -276,11 +295,31 @@ static int run_ui(int lcd_fd)
         focus_notice_update(&completion_notice);
 
         bool face_playing = face_screen_update(&face_playback, display);
-        screen_idle_set_keep_awake(&idle, display, face_playing);
+        const bool heart_rate_visible = heart_rate_screen != NULL &&
+            lv_display_get_screen_active(display) == heart_rate_screen;
+        const enum heart_rate_round_state heart_rate_state =
+            heart_rate_round_update(&heart_rate, heart_rate_visible);
+
+        /* 测量期间保持亮屏，出结果后恢复原来的熄屏规则。 */
+        screen_idle_set_keep_awake(&idle, display,
+            face_playing || heart_rate_state == HEART_RATE_ROUND_MEASURING);
+
+        if (heart_rate_status_label != NULL &&
+            heart_rate_state != shown_heart_rate_state) {
+            if (heart_rate_state == HEART_RATE_ROUND_VALID) {
+                const unsigned int bpm = atomic_load(&heart_rate.bpm);
+                lv_label_set_text_fmt(heart_rate_status_label, "%u BPM", bpm);
+            } else {
+                lv_label_set_text(heart_rate_status_label,
+                                  heart_rate_text[heart_rate_state]);
+            }
+            shown_heart_rate_state = heart_rate_state;
+        }
 
         update_voice_session(&voice);
         lvgl_loop_step(display, &idle, touch_available);
     }
+    heart_rate_round_deinit(&heart_rate);
 
     /* 先回收音频线程，再释放应用和界面资源。 */
     finish_voice_session(&voice);

@@ -3,6 +3,7 @@ target_sources(aiwatch_ui PRIVATE
     audio/audio_playback.c
     audio/audio_volume.c
     audio/audio_wav.c
+    heart_rate/heart_rate_service.c
     qa/qa_service.c
     time/time_service.c
     timer/timer_service.c
