@@ -67,7 +67,7 @@ bool max30102_i2c_stop_sampling(int fd)
     return write_register(fd, REG_MODE_CONFIG, MODE_SHUTDOWN);
 }
 
-bool max30102_i2c_start_sampling(int fd)
+static bool start_sampling(int fd, uint8_t spo2_config)
 {
     const struct timespec reset_wait = { .tv_nsec = 200000000L };
     uint8_t mode = 0;
@@ -80,16 +80,16 @@ bool max30102_i2c_start_sampling(int fd)
         return false;
     }
 
-    /* 在关断状态下设置采样参数，并逐个清零 FIFO 指针。 */
-    static const struct {
+    /* 在关断状态下配置采样并清零 FIFO 指针。 */
+    const struct {
         uint8_t reg;
         uint8_t value;
     } settings[] = {
-        { 0x08, 0x40 },  /* 每 4 组平均一次 */
-        { 0x0A, 0x23 },  /* 50 组/秒，18 位 */
-        { 0x0C, 0x1F },  /* 红光 LED 电流 */
-        { 0x0D, 0x1F },  /* 红外 LED 电流 */
-        { 0x02, 0x40 },  /* 样本就绪标志 */
+        { 0x08, 0x40 },
+        { 0x0A, spo2_config },
+        { 0x0C, 0x1F },
+        { 0x0D, 0x1F },
+        { 0x02, 0x40 },
         { REG_FIFO_WR_PTR, 0 },
         { REG_FIFO_OVF, 0 },
         { REG_FIFO_RD_PTR, 0 },
@@ -104,6 +104,15 @@ bool max30102_i2c_start_sampling(int fd)
     return write_register(fd, REG_MODE_CONFIG, MODE_DUAL_LED);
 }
 
+bool max30102_i2c_start_sampling(int fd)
+{
+    return start_sampling(fd, 0x23); /* 50 次采样、4 次平均 */
+}
+
+bool max30102_i2c_start_sampling_25hz(int fd)
+{
+    return start_sampling(fd, 0x27); /* 100 次采样、4 次平均 */
+}
 bool max30102_i2c_read_fifo_status(int fd, struct max30102_i2c_fifo_status *status)
 {
     uint8_t bytes[3] = {0};

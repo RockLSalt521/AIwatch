@@ -29,7 +29,7 @@ struct heart_rate_round {
     atomic_int state;
     atomic_uint bpm;
     atomic_int blood_oxygen_state;
-    atomic_uint blood_oxygen_ratio_milli;
+    atomic_uint blood_oxygen_spo2_percent;
     atomic_uint blood_oxygen_revision;
     bool thread_joinable;
     bool started_for_visit;

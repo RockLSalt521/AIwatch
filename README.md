@@ -6,12 +6,13 @@ AIWatch 是在 Orange Pi 3B 上运行的智能手表原型，使用 Ubuntu ARM64
 
 - **三针表盘**：显示时针、分针和秒针，底部显示数字时分和日期。轻点表盘进入 Apps，向下滑进入全屏表情。
 - **全屏表情**：约每 2 秒切换一次表情，切换时脸部底色渐变，待机表情会眨眼。播放期间保持亮屏。轻点返回表盘，退出后重新计算空闲时间。
-- **Apps 菜单**。提供 Info、Settings、Timer、Focus 和 Voice。左右滑动按页吸附，从图标上起滑只翻页，轻点打开应用。应用内的 Back 返回原菜单页。
+- **Apps 菜单**。提供 Info、Settings、Timer、Focus、Voice 和 Health。左右滑动按页吸附，从图标上起滑只翻页，轻点打开应用。应用内的 Back 返回原菜单页。
 - **Focus 专注钟**。提供 10、25、30、60 分钟四档，默认 25 分钟。支持开始、暂停、继续和重置，离开页面后继续计时。运行和暂停期间锁定档位，重置后恢复当前档位的完整时长。自然归零时自动亮屏，并提示一次 `Focus complete`。
 - **Timer**。独立的一分钟倒计时，支持开始、暂停、继续和重置。
 - **Settings**。提供 15、30、60 秒三档熄屏时间，默认 30 秒，点选后立即生效。也可以调节 USB 扬声器音量。
 - **熄屏唤醒**。熄屏后的第一次触摸只唤醒背光，松手后下一次触摸才操作界面。
 - **Voice 本地语音问答**。用 USB 音频模块录音，支持手动结束和取消。结束录音后用 Vosk 离线转写，屏幕显示中文问题，并用 eSpeak NG 播报答案。支持查询当前时间、星期和日期。
+- **Health 心率与血氧**。从 Apps 第二页进入，使用 MAX30102 测量指尖脉搏，同屏显示心率 `BPM` 和估算血氧 `Est. SpO2`。保持接触时持续更新，按 Back 结束测量。
 
 ## 目录结构
 
@@ -27,10 +28,13 @@ AIwatch/
     ├── lcd.h                 # LCD 初始化、SPI 刷屏和背光控制
     ├── app/                  # 应用入口、主循环、硬件适配、熄屏管理和语音后台任务
     ├── drivers/
+    │   ├── max30102/         # I²C 配置、红光与红外 FIFO 读取和关断
     │   └── touch/            # I²C 触摸读写和坐标解析
     ├── services/
     │   ├── asr/              # Vosk 离线转写
     │   ├── audio/            # USB 录音、播放、音量和 WAV 读写
+    │   ├── blood_oxygen/     # 信号质量检查、光学比值和估算 SpO2
+    │   ├── heart_rate/       # 指尖接触判断、脉搏峰检测和 BPM 估算
     │   ├── qa/               # 本地时间、星期和日期问答
     │   ├── time/             # Linux 本地时间读取
     │   ├── timer/            # 可设定时长的倒计时服务
@@ -83,6 +87,31 @@ sudo env AIWATCH_ASR_MODEL_DIR="$PWD/build/asr-check/vosk-model-small-cn-0.22" \
 sudo systemctl start aiwatch-ui.service
 ```
 
+### Health 心率与血氧
+
+本机使用丝印为 `GY-MAX3C10X` 的 MAX30102 模块。断电后按 Orange Pi 3B 的物理针脚号接线。
+
+| MAX30102 模块端子 | 香橙派物理针脚 | 用途 |
+| --- | ---: | --- |
+| `UIN/VIN` | 17 | 3.3 V 供电 |
+| `GND` | 20 | 地 |
+| `SDA` | 27 | I²C3 SDA |
+| `SCL` | 28 | I²C3 SCL |
+| `INT` | — | 悬空 |
+
+在 `/boot/orangepiEnv.txt` 启用 `i2c3-m0`。Health 使用 `/dev/i2c-3`，模块地址为 `0x57`。触摸屏使用 `/dev/i2c-2`。
+
+按上面的命令前台运行 `aiwatch_ui`，再按以下步骤验收。
+
+1. 进入 Apps 第二页的 **Health**，将指尖放稳在传感器上。
+2. 信号稳定时，心率实测约 6 秒首次出值，估算血氧约 8 秒首次出值。继续保持接触，检查两项读数约每 6 秒刷新一次，并和终端日志对照。
+3. 移开手指，检查最近一次有效读数是否带 `Last:` 保留约 4 秒。随后血氧栏应恢复为 `--`，页面提示 `Place finger`。
+4. 测量中按 **Back** 返回 Apps，检查采样是否停止。重新进入 Health 后，放上手指应开始新一轮测量。
+
+MAX30102 的 FIFO 标称输出 25 组红光和红外样本每秒，本机实测约 26 组每秒。程序将相邻两组样本平均后用于心率和 `R_beat` 计算，血氧参考算法使用最近 100 组 FIFO 样本。`R_beat` 是光学比值，保留在终端日志中。
+
+页面用 `Est. SpO2` 标注估算血氧。百分比由 MAXREFDES117 参考算法计算，当前原型尚未标定，实测验证的是出值和刷新流程。[参考算法源码](https://github.com/sparkfun/SparkFun_MAX3010x_Sensor_Library/tree/72d5308df500ae1a64cc9d63e950c68c96dc78d5/src)
+
 ### 更新开机运行版本
 
 开机服务 `aiwatch-ui.service` 执行 `/usr/local/bin/aiwatch_ui`。本机开机版使用 `/opt/aiwatch/vosk-0.3.45` 作为 `AIWATCH_VOSK_DIR`，并通过 `/etc/systemd/system/aiwatch-ui.service.d/10-asr-model.conf` 将 `AIWATCH_ASR_MODEL_DIR` 设置为 `/opt/aiwatch/models/vosk-model-small-cn-0.22`。安装前用 `ldd` 核对 `libvosk.so` 的实际加载路径。设备没有 RTC 备用电池，重启验收时用 `timedatectl` 确认系统已校时、时区为 `Asia/Shanghai`。
@@ -97,7 +126,7 @@ sudo systemctl start aiwatch-ui.service &&
 systemctl is-active aiwatch-ui.service
 ```
 
-预期输出 `active`。重启后进入 Voice 再问一次时间，确认中文转写和语音播报都能工作。
+预期输出 `active`。重启后，在 Voice 页确认中文转写和语音播报，再进入 Health 验证心率、估算血氧和退出后的采样停止。
 
 
 ## 如何新增功能
@@ -107,4 +136,4 @@ systemctl is-active aiwatch-ui.service
 3. **接入应用层**。由 `src/app/app.c` 协调初始化、调用和退出。新增源文件时，在所属层的 `CMakeLists.txt` 登记。
 4. **逐步验收**。先验证新模块，再检查它涉及的现有页面、导航和设备行为。
 
-后续可按同样方式接入 MAX30102 心率传感器。持续采集可在后台执行，采集结果通过线程安全的数据交接送回 LVGL 线程更新页面。通用 AI 问答安排在其他设备模块稳定之后。
+Health 已按上述分层接入 MAX30102。`src/app/heart_rate_round.c` 管理后台采样和测量周期，LVGL 主线程读取测量结果并更新页面。通用 AI 问答安排在其他设备模块稳定之后。

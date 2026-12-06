@@ -246,11 +246,11 @@ static int run_ui(int lcd_fd)
     enum heart_rate_round_state shown_heart_rate_state = HEART_RATE_ROUND_IDLE;
     enum blood_oxygen_round_state shown_blood_oxygen_state = BLOOD_OXYGEN_ROUND_IDLE;
     unsigned int shown_blood_oxygen_revision = 0;
-    unsigned int shown_blood_oxygen_ratio = 0;
+    unsigned int shown_blood_oxygen_spo2 = 0;
     bool first_bpm_shown = false;
     unsigned int shown_heart_rate_bpm = 0;
     unsigned int last_valid_bpm = 0;
-    unsigned int last_valid_ratio = 0;
+    unsigned int last_valid_spo2 = 0;
     uint32_t hold_started_at = 0;
     bool was_contact_active = false;
     bool holding_last_reading = false;
@@ -320,20 +320,20 @@ static int run_ui(int lcd_fd)
 
         /* 从确认移指开始计时，新接触或离页时清除上次结果。 */
         if (waiting_for_finger) {
-            if (was_contact_active && (last_valid_bpm != 0 || last_valid_ratio != 0)) {
+            if (was_contact_active && (last_valid_bpm != 0 || last_valid_spo2 != 0)) {
                 holding_last_reading = true;
                 hold_started_at = lv_tick_get();
             }
             if (holding_last_reading && lv_tick_elaps(hold_started_at) >= 4000u) {
                 holding_last_reading = false;
                 last_valid_bpm = 0;
-                last_valid_ratio = 0;
+                last_valid_spo2 = 0;
             }
         } else {
             holding_last_reading = false;
             if (!contact_active || !was_contact_active) {
                 last_valid_bpm = 0;
-                last_valid_ratio = 0;
+                last_valid_spo2 = 0;
             }
         }
         was_contact_active = contact_active;
@@ -383,40 +383,40 @@ static int run_ui(int lcd_fd)
         enum blood_oxygen_round_state oxygen_state = contact_active
             ? atomic_load(&heart_rate.blood_oxygen_state)
             : BLOOD_OXYGEN_ROUND_IDLE;
-        unsigned int ratio = oxygen_state == BLOOD_OXYGEN_ROUND_VALID
-            ? atomic_load(&heart_rate.blood_oxygen_ratio_milli)
+        unsigned int spo2 = oxygen_state == BLOOD_OXYGEN_ROUND_VALID
+            ? atomic_load(&heart_rate.blood_oxygen_spo2_percent)
             : 0;
 
         if (holding_last_reading) {
-            ratio = last_valid_ratio;
-            oxygen_state = ratio != 0
+            spo2 = last_valid_spo2;
+            oxygen_state = spo2 != 0
                 ? BLOOD_OXYGEN_ROUND_VALID
                 : BLOOD_OXYGEN_ROUND_IDLE;
         }
 
         if (blood_oxygen_status_label != NULL &&
             (last_display_changed || oxygen_state != shown_blood_oxygen_state ||
-             (paired_refresh && ratio != shown_blood_oxygen_ratio))) {
+             (paired_refresh && spo2 != shown_blood_oxygen_spo2))) {
             static const char *const oxygen_text[] = {
                 [BLOOD_OXYGEN_ROUND_IDLE] = "--",
                 [BLOOD_OXYGEN_ROUND_MEASURING] = "Measuring...",
+                [BLOOD_OXYGEN_ROUND_VALID] = "Unavailable",
                 [BLOOD_OXYGEN_ROUND_UNSTABLE] = "Signal unstable",
             };
 
-            if (oxygen_state == BLOOD_OXYGEN_ROUND_VALID) {
-                char ratio_text[32];
-                snprintf(ratio_text, sizeof ratio_text,
-                         holding_last_reading ? "Last: R %u.%03u" : "R %u.%03u",
-                         ratio / 1000u, ratio % 1000u);
-                lv_label_set_text(blood_oxygen_status_label, ratio_text);
+            if (oxygen_state == BLOOD_OXYGEN_ROUND_VALID && spo2 != 0) {
+                char spo2_text[32];
+                snprintf(spo2_text, sizeof spo2_text,
+                         holding_last_reading ? "Last: %u%%" : "%u%%", spo2);
+                lv_label_set_text(blood_oxygen_status_label, spo2_text);
                 if (contact_active) {
-                    last_valid_ratio = ratio;
+                    last_valid_spo2 = spo2;
                 }
             } else {
                 lv_label_set_text(blood_oxygen_status_label, oxygen_text[oxygen_state]);
             }
             shown_blood_oxygen_state = oxygen_state;
-            shown_blood_oxygen_ratio = ratio;
+            shown_blood_oxygen_spo2 = spo2;
         }
         shown_blood_oxygen_revision = oxygen_revision;
         shown_as_last_reading = holding_last_reading;

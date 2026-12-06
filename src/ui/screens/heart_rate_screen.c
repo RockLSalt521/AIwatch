@@ -25,7 +25,7 @@ lv_obj_t *heart_rate_screen_create(
     lv_obj_align(heart_value, LV_ALIGN_TOP_MID, 0, 74);
 
     lv_obj_t *oxygen_title = lv_label_create(screen);
-    lv_label_set_text(oxygen_title, "Blood Oxygen");
+    lv_label_set_text(oxygen_title, "Est. SpO2");
     lv_obj_set_style_text_color(oxygen_title, lv_color_hex(0xF3F4F6), 0);
     lv_obj_align(oxygen_title, LV_ALIGN_TOP_MID, 0, 107);
 

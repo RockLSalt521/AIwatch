@@ -14,6 +14,7 @@ struct max30102_i2c_fifo_status {
 int max30102_i2c_open(void);
 bool max30102_i2c_read_part_id(int fd, uint8_t *part_id);
 bool max30102_i2c_start_sampling(int fd);
+bool max30102_i2c_start_sampling_25hz(int fd);
 bool max30102_i2c_stop_sampling(int fd);
 bool max30102_i2c_read_fifo_status(int fd, struct max30102_i2c_fifo_status *status);
 

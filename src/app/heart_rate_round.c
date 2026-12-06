@@ -3,6 +3,7 @@
 #include "heart_rate_round.h"
 
 #include "drivers/max30102/max30102_i2c.h"
+#include "services/blood_oxygen/blood_oxygen_reference.h"
 #include "services/blood_oxygen/blood_oxygen_service.h"
 #include "services/heart_rate/heart_rate_service.h"
 
@@ -66,7 +67,48 @@ struct blood_oxygen_window {
     double started_at;
     double last_result_at;
     bool early_checked;
+
+    struct max30102_i2c_sample reference_samples[BLOOD_OXYGEN_REFERENCE_SAMPLES];
+    size_t reference_count;
+    size_t reference_next;
 };
+
+static void append_reference_sample(
+    struct blood_oxygen_window *window, const struct max30102_i2c_sample *sample)
+{
+    window->reference_samples[window->reference_next] = *sample;
+    window->reference_next =
+        (window->reference_next + 1) % BLOOD_OXYGEN_REFERENCE_SAMPLES;
+    if (window->reference_count < BLOOD_OXYGEN_REFERENCE_SAMPLES) {
+        ++window->reference_count;
+    }
+}
+
+static unsigned int estimate_reference_spo2(const struct blood_oxygen_window *window)
+{
+    if (window->reference_count < BLOOD_OXYGEN_REFERENCE_SAMPLES) {
+        return 0;
+    }
+
+    uint32_t red[BLOOD_OXYGEN_REFERENCE_SAMPLES];
+    uint32_t ir[BLOOD_OXYGEN_REFERENCE_SAMPLES];
+
+    /* 缓冲区满时，下一个写入位置就是当前最旧的位置。 */
+    for (size_t i = 0; i < BLOOD_OXYGEN_REFERENCE_SAMPLES; ++i) {
+        const size_t index =
+            (window->reference_next + i) % BLOOD_OXYGEN_REFERENCE_SAMPLES;
+        red[i] = window->reference_samples[index].red;
+        ir[i] = window->reference_samples[index].ir;
+    }
+
+    unsigned int spo2 = 0;
+    if (!blood_oxygen_reference_estimate(
+            red, ir, BLOOD_OXYGEN_REFERENCE_SAMPLES, &spo2)) {
+        return 0;
+    }
+    return spo2;
+}
+
 static bool evaluate_early_blood_oxygen(
     const struct blood_oxygen_window *window, struct blood_oxygen_result *result)
 {
@@ -158,10 +200,20 @@ static void update_blood_oxygen(
 
         const double scaled = result.beat_ratio * 1000.0;
         if (accepted && scaled >= 0.5 && scaled < (double)UINT_MAX) {
-            atomic_store(&round->blood_oxygen_ratio_milli, (unsigned int)(scaled + 0.5));
+            const unsigned int spo2 = estimate_reference_spo2(window);
+
+            /* 先写入百分比，再发布本轮刷新。0 表示本轮无估算值。 */
+            atomic_store(&round->blood_oxygen_spo2_percent, spo2);
             publish_blood_oxygen(round, window, BLOOD_OXYGEN_ROUND_VALID, sampled_at);
             fprintf(stderr, "Blood Oxygen: R_beat=%.3f after %.2f s (%zu samples)\n",
                     result.beat_ratio, elapsed, window->count);
+            if (spo2 != 0) {
+                fprintf(stderr, "Blood Oxygen reference: Est_SpO2=%u%% after %.2f s\n",
+                        spo2, elapsed);
+            } else {
+                fprintf(stderr, "Blood Oxygen reference: unavailable after %.2f s\n",
+                        elapsed);
+            }
         } else if (full_check) {
             publish_blood_oxygen(round, window, BLOOD_OXYGEN_ROUND_UNSTABLE, sampled_at);
             fprintf(stderr, "Blood Oxygen: unstable after %.2f s (status=%d, samples=%zu)\n",
@@ -187,13 +239,16 @@ static enum heart_rate_round_state monitor_contact(struct heart_rate_round *roun
     uint32_t measurement_ir[MEASUREMENT_SAMPLES];
     double sample_times[MEASUREMENT_SAMPLES];
     struct blood_oxygen_window oxygen = {0};
+    struct max30102_i2c_sample first_sample = {0};
+    double first_sampled_at = 0.0;
+    bool have_first_sample = false;
     size_t next = 0;
     size_t contact_count = 0;
     size_t measurement_count = 0;
     double last_check_at = 0.0;
     bool live = false;
     const bool log_live = getenv("AIWATCH_HEART_RATE_LOG_LIVE") != NULL;
-    const struct timespec idle_wait = { .tv_nsec = 50000000L };
+    const struct timespec idle_wait = { .tv_nsec = 20000000L };
 
     atomic_store(&round->blood_oxygen_state, BLOOD_OXYGEN_ROUND_IDLE);
     atomic_store(&round->state, HEART_RATE_ROUND_NO_CONTACT);
@@ -212,8 +267,30 @@ static enum heart_rate_round_state monitor_contact(struct heart_rate_round *roun
             return HEART_RATE_ROUND_ERROR;
         }
 
-        /* 用最近 6 组红外计数确认接触。 */
-        contact_ir[next] = sample.ir;
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+            return HEART_RATE_ROUND_ERROR;
+        }
+        const double raw_sampled_at = (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+
+        /* 相邻两组分别对红光和红外取平均，时间取两次读取的中点。 */
+        if (!have_first_sample) {
+            first_sample = sample;
+            first_sampled_at = raw_sampled_at;
+            have_first_sample = true;
+            continue;
+        }
+
+        const struct max30102_i2c_sample averaged = {
+            .red = (first_sample.red + sample.red) / 2u,
+            .ir = (first_sample.ir + sample.ir) / 2u,
+        };
+        const double sampled_at =
+            first_sampled_at + (raw_sampled_at - first_sampled_at) / 2.0;
+        have_first_sample = false;
+
+        /* 用最近 6 组平均后的红外计数确认接触。 */
+        contact_ir[next] = averaged.ir;
         next = (next + 1) % CONTACT_COUNT;
         if (contact_count < CONTACT_COUNT) {
             ++contact_count;
@@ -229,24 +306,22 @@ static enum heart_rate_round_state monitor_contact(struct heart_rate_round *roun
             continue;
         }
 
-        struct timespec now;
-        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
-            return HEART_RATE_ROUND_ERROR;
-        }
-        const double sampled_at = (double)now.tv_sec + (double)now.tv_nsec / 1e9;
-
         if (measurement_count == 0) {
             oxygen.count = 0;
             oxygen.started_at = sampled_at;
             oxygen.early_checked = false;
             oxygen.last_result_at = 0.0;
+            oxygen.reference_count = 0;
+            oxygen.reference_next = 0;
             atomic_store(&round->blood_oxygen_state, BLOOD_OXYGEN_ROUND_MEASURING);
             atomic_store(&round->state, HEART_RATE_ROUND_MEASURING);
         }
 
-        /* 两项测量共用这一次 FIFO 读取。 */
-        update_blood_oxygen(round, &oxygen, &sample, sampled_at);
+        update_blood_oxygen(round, &oxygen, &averaged, sampled_at);
 
+        /* 先估算，再保存本次原始样本，让两个窗口的结束位置一致。 */
+        append_reference_sample(&oxygen, &first_sample);
+        append_reference_sample(&oxygen, &sample);
 
         /* 滚动窗口满了就移出旧样本，红外值和时间戳一起移动。 */
         const size_t capacity = live ? LIVE_WINDOW_SAMPLES : MEASUREMENT_SAMPLES;
@@ -260,10 +335,9 @@ static enum heart_rate_round_state monitor_contact(struct heart_rate_round *roun
             measurement_count = keep;
         }
 
-        measurement_ir[measurement_count] = sample.ir;
+        measurement_ir[measurement_count] = averaged.ir;
         sample_times[measurement_count] = sampled_at;
         ++measurement_count;
-
         const bool full_first_window = measurement_count == MEASUREMENT_SAMPLES;
         const double since_last_check = sampled_at - last_check_at;
         if (live) {
@@ -324,7 +398,7 @@ static void *run_sensor(void *context)
     if (fd >= 0) {
         if (atomic_load(&round->stop_requested)) {
             final_state = HEART_RATE_ROUND_IDLE;
-        } else if (max30102_i2c_start_sampling(fd)) {
+        } else if (max30102_i2c_start_sampling_25hz(fd)) {
             final_state = monitor_contact(round, fd);
         }
 
@@ -345,7 +419,7 @@ void heart_rate_round_init(struct heart_rate_round *round)
     atomic_init(&round->state, HEART_RATE_ROUND_IDLE);
     atomic_init(&round->bpm, 0);
     atomic_init(&round->blood_oxygen_state, BLOOD_OXYGEN_ROUND_IDLE);
-    atomic_init(&round->blood_oxygen_ratio_milli, 0);
+    atomic_init(&round->blood_oxygen_spo2_percent, 0);
     atomic_init(&round->blood_oxygen_revision, 0);
     round->thread_joinable = false;
     round->started_for_visit = false;
