@@ -242,7 +242,19 @@ static int run_ui(int lcd_fd)
     heart_rate_round_init(&heart_rate);
     lv_obj_t *heart_rate_screen = NULL;
     lv_obj_t *heart_rate_status_label = NULL;
+    lv_obj_t *blood_oxygen_status_label = NULL;
     enum heart_rate_round_state shown_heart_rate_state = HEART_RATE_ROUND_IDLE;
+    enum blood_oxygen_round_state shown_blood_oxygen_state = BLOOD_OXYGEN_ROUND_IDLE;
+    unsigned int shown_blood_oxygen_revision = 0;
+    unsigned int shown_blood_oxygen_ratio = 0;
+    bool first_bpm_shown = false;
+    unsigned int shown_heart_rate_bpm = 0;
+    unsigned int last_valid_bpm = 0;
+    unsigned int last_valid_ratio = 0;
+    uint32_t hold_started_at = 0;
+    bool was_contact_active = false;
+    bool holding_last_reading = false;
+    bool shown_as_last_reading = false;
 
     static const char *const heart_rate_text[] = {
         [HEART_RATE_ROUND_IDLE] = "No measurement",
@@ -252,7 +264,6 @@ static int run_ui(int lcd_fd)
         [HEART_RATE_ROUND_UNSTABLE] = "Signal unstable",
         [HEART_RATE_ROUND_ERROR] = "Sensor error",
     };
-
 
     /* 触摸可用时才创建 Apps 入口并启用自动熄屏。 */
     struct touch_port touch;
@@ -266,7 +277,8 @@ static int run_ui(int lcd_fd)
             voice_screen_create(&voice.view, start_voice_session,
                                 finish_voice_recording, cancel_voice_recording,
                                 &voice);
-        heart_rate_screen = heart_rate_screen_create(&heart_rate_status_label);
+        heart_rate_screen =
+            heart_rate_screen_create(&heart_rate_status_label, &blood_oxygen_status_label);
         apps_screen_connect(screen, info_screen, settings_screen, timer_screen,
                             focus_screen, voice_screen, heart_rate_screen);
 
@@ -277,7 +289,6 @@ static int run_ui(int lcd_fd)
     /* 主动更新日期和时间，首帧写入成功后再点亮背光。 */
     watchface_refresh(&watch);
     lv_refr_now(display);
-
     if (!display_state.failed) {
         screen_idle_start(&idle, display);
     }
@@ -300,21 +311,115 @@ static int run_ui(int lcd_fd)
         const enum heart_rate_round_state heart_rate_state =
             heart_rate_round_update(&heart_rate, heart_rate_visible);
 
-        /* 测量期间保持亮屏，出结果后恢复原来的熄屏规则。 */
-        screen_idle_set_keep_awake(&idle, display,
-            face_playing || heart_rate_state == HEART_RATE_ROUND_MEASURING);
+        const bool contact_active = heart_rate_visible &&
+            (heart_rate_state == HEART_RATE_ROUND_MEASURING ||
+             heart_rate_state == HEART_RATE_ROUND_VALID ||
+             heart_rate_state == HEART_RATE_ROUND_UNSTABLE);
+        const bool waiting_for_finger = heart_rate_visible &&
+            heart_rate_state == HEART_RATE_ROUND_NO_CONTACT;
 
-        if (heart_rate_status_label != NULL &&
-            heart_rate_state != shown_heart_rate_state) {
-            if (heart_rate_state == HEART_RATE_ROUND_VALID) {
-                const unsigned int bpm = atomic_load(&heart_rate.bpm);
-                lv_label_set_text_fmt(heart_rate_status_label, "%u BPM", bpm);
+        /* 从确认移指开始计时，新接触或离页时清除上次结果。 */
+        if (waiting_for_finger) {
+            if (was_contact_active && (last_valid_bpm != 0 || last_valid_ratio != 0)) {
+                holding_last_reading = true;
+                hold_started_at = lv_tick_get();
+            }
+            if (holding_last_reading && lv_tick_elaps(hold_started_at) >= 4000u) {
+                holding_last_reading = false;
+                last_valid_bpm = 0;
+                last_valid_ratio = 0;
+            }
+        } else {
+            holding_last_reading = false;
+            if (!contact_active || !was_contact_active) {
+                last_valid_bpm = 0;
+                last_valid_ratio = 0;
+            }
+        }
+        was_contact_active = contact_active;
+        const bool last_display_changed =
+            holding_last_reading != shown_as_last_reading;
+
+        const unsigned int oxygen_revision =
+            atomic_load(&heart_rate.blood_oxygen_revision);
+        const bool paired_refresh = contact_active &&
+            oxygen_revision != shown_blood_oxygen_revision;
+
+        screen_idle_set_keep_awake(&idle, display,
+            face_playing || contact_active || holding_last_reading);
+
+        if (!contact_active) {
+            first_bpm_shown = false;
+        }
+        const bool refresh_bpm = !contact_active || !first_bpm_shown || paired_refresh;
+        enum heart_rate_round_state bpm_state = heart_rate_state;
+        unsigned int bpm = bpm_state == HEART_RATE_ROUND_VALID
+            ? atomic_load(&heart_rate.bpm)
+            : 0;
+
+        if (holding_last_reading) {
+            bpm = last_valid_bpm;
+            bpm_state = bpm != 0 ? HEART_RATE_ROUND_VALID : HEART_RATE_ROUND_IDLE;
+        }
+
+        if (refresh_bpm && heart_rate_status_label != NULL &&
+            (last_display_changed || bpm_state != shown_heart_rate_state ||
+             bpm != shown_heart_rate_bpm)) {
+            if (bpm_state == HEART_RATE_ROUND_VALID) {
+                lv_label_set_text_fmt(heart_rate_status_label,
+                    holding_last_reading ? "Last: %u BPM" : "%u BPM", bpm);
+                if (contact_active) {
+                    first_bpm_shown = true;
+                    last_valid_bpm = bpm;
+                }
             } else {
                 lv_label_set_text(heart_rate_status_label,
-                                  heart_rate_text[heart_rate_state]);
+                    holding_last_reading ? "--" : heart_rate_text[bpm_state]);
             }
-            shown_heart_rate_state = heart_rate_state;
+            shown_heart_rate_state = bpm_state;
+            shown_heart_rate_bpm = bpm;
         }
+
+        enum blood_oxygen_round_state oxygen_state = contact_active
+            ? atomic_load(&heart_rate.blood_oxygen_state)
+            : BLOOD_OXYGEN_ROUND_IDLE;
+        unsigned int ratio = oxygen_state == BLOOD_OXYGEN_ROUND_VALID
+            ? atomic_load(&heart_rate.blood_oxygen_ratio_milli)
+            : 0;
+
+        if (holding_last_reading) {
+            ratio = last_valid_ratio;
+            oxygen_state = ratio != 0
+                ? BLOOD_OXYGEN_ROUND_VALID
+                : BLOOD_OXYGEN_ROUND_IDLE;
+        }
+
+        if (blood_oxygen_status_label != NULL &&
+            (last_display_changed || oxygen_state != shown_blood_oxygen_state ||
+             (paired_refresh && ratio != shown_blood_oxygen_ratio))) {
+            static const char *const oxygen_text[] = {
+                [BLOOD_OXYGEN_ROUND_IDLE] = "--",
+                [BLOOD_OXYGEN_ROUND_MEASURING] = "Measuring...",
+                [BLOOD_OXYGEN_ROUND_UNSTABLE] = "Signal unstable",
+            };
+
+            if (oxygen_state == BLOOD_OXYGEN_ROUND_VALID) {
+                char ratio_text[32];
+                snprintf(ratio_text, sizeof ratio_text,
+                         holding_last_reading ? "Last: R %u.%03u" : "R %u.%03u",
+                         ratio / 1000u, ratio % 1000u);
+                lv_label_set_text(blood_oxygen_status_label, ratio_text);
+                if (contact_active) {
+                    last_valid_ratio = ratio;
+                }
+            } else {
+                lv_label_set_text(blood_oxygen_status_label, oxygen_text[oxygen_state]);
+            }
+            shown_blood_oxygen_state = oxygen_state;
+            shown_blood_oxygen_ratio = ratio;
+        }
+        shown_blood_oxygen_revision = oxygen_revision;
+        shown_as_last_reading = holding_last_reading;
 
         update_voice_session(&voice);
         lvgl_loop_step(display, &idle, touch_available);
@@ -331,6 +436,7 @@ static int run_ui(int lcd_fd)
     touch_port_stop(&touch);
     return display_state.failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }
+
 
 int main(void)
 {

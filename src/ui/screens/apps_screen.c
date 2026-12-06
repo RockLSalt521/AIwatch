@@ -137,7 +137,7 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_app_button(second_page, LV_SYMBOL_PLAY, "Timer", 16, 4, timer);
     add_app_button(second_page, "F", "Focus", 128, 4, focus);
     add_app_button(second_page, "V", "Voice", 16, 76, voice);
-    add_app_button(second_page, "H", "Heart Rate", 128, 76, heart_rate);
+    add_app_button(second_page, "H", "Health", 128, 76, heart_rate);
 
     /* 轻点表盘本身打开 Apps。 */
     lv_obj_set_clickable(home, true);

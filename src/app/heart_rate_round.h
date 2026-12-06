@@ -15,11 +15,22 @@ enum heart_rate_round_state {
     HEART_RATE_ROUND_ERROR,
 };
 
+enum blood_oxygen_round_state {
+    BLOOD_OXYGEN_ROUND_IDLE,
+    BLOOD_OXYGEN_ROUND_MEASURING,
+    BLOOD_OXYGEN_ROUND_VALID,
+    BLOOD_OXYGEN_ROUND_UNSTABLE,
+};
+
+
 struct heart_rate_round {
     pthread_t thread;
     atomic_bool stop_requested;
     atomic_int state;
     atomic_uint bpm;
+    atomic_int blood_oxygen_state;
+    atomic_uint blood_oxygen_ratio_milli;
+    atomic_uint blood_oxygen_revision;
     bool thread_joinable;
     bool started_for_visit;
 };

@@ -3,12 +3,14 @@ target_sources(aiwatch_ui PRIVATE
     audio/audio_playback.c
     audio/audio_volume.c
     audio/audio_wav.c
+    blood_oxygen/blood_oxygen_service.c
     heart_rate/heart_rate_service.c
     qa/qa_service.c
     time/time_service.c
     timer/timer_service.c
     tts/tts_service.c
 )
+target_link_libraries(aiwatch_ui PRIVATE m)
 set(AIWATCH_VOSK_DIR "" CACHE PATH "Directory containing vosk_api.h and libvosk.so")
 
 # 配置了 Vosk 库目录时，把离线转写服务编入 aiwatch_ui。
