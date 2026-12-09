@@ -5,6 +5,7 @@ target_sources(aiwatch_ui PRIVATE
     display_port.c
     heart_rate_round.c
     lvgl_loop.c
+    motion_monitor.c
     screen_idle.c
     touch_port.c
     voice_round.c

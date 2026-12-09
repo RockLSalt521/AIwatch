@@ -1,7 +1,8 @@
 #include "heart_rate_screen.h"
 
 lv_obj_t *heart_rate_screen_create(
-    lv_obj_t **heart_rate_label, lv_obj_t **blood_oxygen_label)
+    lv_obj_t **heart_rate_label, lv_obj_t **blood_oxygen_label,
+    lv_obj_t **motion_hint)
 {
     lv_obj_t *screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x111822), 0);
@@ -39,6 +40,14 @@ lv_obj_t *heart_rate_screen_create(
     }
     if (blood_oxygen_label != NULL) {
         *blood_oxygen_label = oxygen_value;
+    }
+    if (motion_hint != NULL) {
+        lv_obj_t *hint = lv_label_create(screen);
+        lv_label_set_text(hint, "Hold still");
+        lv_obj_set_style_text_color(hint, lv_color_hex(0xF0BC67), 0);
+        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 169);
+        lv_obj_set_hidden(hint, true);
+        *motion_hint = hint;
     }
     return screen;
 }

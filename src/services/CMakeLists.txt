@@ -7,6 +7,7 @@ target_sources(aiwatch_ui PRIVATE
     blood_oxygen/blood_oxygen_reference.c
     blood_oxygen/rd117/algorithm.c
     heart_rate/heart_rate_service.c
+    motion/motion_service.c
     qa/qa_service.c
     time/time_service.c
     timer/timer_service.c

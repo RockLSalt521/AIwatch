@@ -2,6 +2,7 @@
 
 #include "display_port.h"
 #include "lvgl_loop.h"
+#include "motion_monitor.h"
 #include "screen_idle.h"
 #include "touch_port.h"
 #include "voice_round.h"
@@ -15,6 +16,7 @@
 #include "ui/screens/focus_screen.h"
 #include "ui/screens/heart_rate_screen.h"
 #include "ui/screens/info_screen.h"
+#include "ui/screens/motion_screen.h"
 #include "ui/screens/settings_screen.h"
 #include "ui/screens/timer_screen.h"
 #include "ui/screens/voice_screen.h"
@@ -186,6 +188,11 @@ static uint32_t monotonic_ms(void)
                       (uint64_t)now.tv_nsec / 1000000u);
 }
 
+static void reset_motion_steps(lv_event_t *event)
+{
+    motion_monitor_reset_steps(lv_event_get_user_data(event));
+}
+
 static int run_ui(int lcd_fd)
 {
     /* 应用持有运行期间的状态，页面和设备回调只借用其地址。 */
@@ -243,6 +250,15 @@ static int run_ui(int lcd_fd)
     lv_obj_t *heart_rate_screen = NULL;
     lv_obj_t *heart_rate_status_label = NULL;
     lv_obj_t *blood_oxygen_status_label = NULL;
+    lv_obj_t *health_motion_hint = NULL;
+    bool health_motion_shown = false;
+    struct motion_monitor motion = {0};
+    struct motion_screen_view motion_view = {0};
+    struct motion_snapshot movement = {0};
+    lv_obj_t *motion_screen = NULL;
+    uint32_t motion_polled_at = 0;
+    bool motion_available = false;
+    bool was_motion_visible = false;
     enum heart_rate_round_state shown_heart_rate_state = HEART_RATE_ROUND_IDLE;
     enum blood_oxygen_round_state shown_blood_oxygen_state = BLOOD_OXYGEN_ROUND_IDLE;
     unsigned int shown_blood_oxygen_revision = 0;
@@ -277,10 +293,17 @@ static int run_ui(int lcd_fd)
             voice_screen_create(&voice.view, start_voice_session,
                                 finish_voice_recording, cancel_voice_recording,
                                 &voice);
-        heart_rate_screen =
-            heart_rate_screen_create(&heart_rate_status_label, &blood_oxygen_status_label);
+        heart_rate_screen = heart_rate_screen_create(&heart_rate_status_label,
+                                                      &blood_oxygen_status_label,
+                                                      &health_motion_hint);
+        motion_screen = motion_screen_create(&motion_view, reset_motion_steps, &motion);
         apps_screen_connect(screen, info_screen, settings_screen, timer_screen,
-                            focus_screen, voice_screen, heart_rate_screen);
+                            focus_screen, voice_screen, heart_rate_screen, motion_screen);
+
+        const int motion_status = motion_monitor_start(&motion);
+        if (motion_status != 0) {
+            fprintf(stderr, "Motion worker start failed: %d\n", motion_status);
+        }
 
         face_screen_connect(screen, &face_playback);
         focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
@@ -306,6 +329,22 @@ static int run_ui(int lcd_fd)
         focus_notice_update(&completion_notice);
 
         bool face_playing = face_screen_update(&face_playback, display);
+
+        const bool motion_visible = motion_screen != NULL &&
+            lv_display_get_screen_active(display) == motion_screen;
+        if ((motion_visible && !was_motion_visible) ||
+            (motion_screen != NULL && lv_tick_elaps(motion_polled_at) >= 100u)) {
+            motion_polled_at = lv_tick_get();
+            motion_available = motion_monitor_read(&motion, &movement);
+            if (motion_available && movement.wrist_raise && !idle.backlight_on) {
+                screen_idle_start(&idle, display);
+            }
+            if (motion_visible) {
+                motion_screen_update(&motion_view, motion_available ? &movement : NULL);
+            }
+        }
+        was_motion_visible = motion_visible;
+
         const bool heart_rate_visible = heart_rate_screen != NULL &&
             lv_display_get_screen_active(display) == heart_rate_screen;
         const enum heart_rate_round_state heart_rate_state =
@@ -317,6 +356,14 @@ static int run_ui(int lcd_fd)
              heart_rate_state == HEART_RATE_ROUND_UNSTABLE);
         const bool waiting_for_finger = heart_rate_visible &&
             heart_rate_state == HEART_RATE_ROUND_NO_CONTACT;
+
+        /* 表体晃动用于提示，光学读数仍按现有信号质量判定。 */
+        const bool show_health_motion = contact_active && motion_available &&
+            movement.ready && movement.moving;
+        if (health_motion_hint != NULL && show_health_motion != health_motion_shown) {
+            lv_obj_set_hidden(health_motion_hint, !show_health_motion);
+            health_motion_shown = show_health_motion;
+        }
 
         /* 从确认移指开始计时，新接触或离页时清除上次结果。 */
         if (waiting_for_finger) {
@@ -424,6 +471,7 @@ static int run_ui(int lcd_fd)
         update_voice_session(&voice);
         lvgl_loop_step(display, &idle, touch_available);
     }
+    motion_monitor_stop(&motion);
     heart_rate_round_deinit(&heart_rate);
 
     /* 先回收音频线程，再释放应用和界面资源。 */

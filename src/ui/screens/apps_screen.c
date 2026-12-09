@@ -97,7 +97,7 @@ static void add_app_button(lv_obj_t *parent, const char *glyph,
 void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
                          lv_obj_t *settings, lv_obj_t *timer,
                          lv_obj_t *focus, lv_obj_t *voice,
-                         lv_obj_t *heart_rate)
+                         lv_obj_t *heart_rate, lv_obj_t *motion)
 {
     lv_obj_t *apps = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(apps, lv_color_hex(0x111822), 0);
@@ -134,6 +134,7 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
 
     add_app_button(first_page, "i", "Info", 16, 4, info);
     add_app_button(first_page, LV_SYMBOL_SETTINGS, "Settings", 128, 4, settings);
+    add_app_button(first_page, "M", "Motion", 16, 76, motion);
     add_app_button(second_page, LV_SYMBOL_PLAY, "Timer", 16, 4, timer);
     add_app_button(second_page, "F", "Focus", 128, 4, focus);
     add_app_button(second_page, "V", "Voice", 16, 76, voice);
@@ -151,4 +152,5 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_navigation_button(focus, "Back", apps);
     add_navigation_button(voice, "Back", apps);
     add_navigation_button(heart_rate, "Back", apps);
+    add_navigation_button(motion, "Back", apps);
 }
