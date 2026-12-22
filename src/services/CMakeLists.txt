@@ -1,4 +1,5 @@
 target_sources(aiwatch_ui PRIVATE
+    alarm/alarm_service.c
     audio/audio_capture.c
     audio/audio_playback.c
     audio/audio_volume.c
@@ -9,6 +10,7 @@ target_sources(aiwatch_ui PRIVATE
     heart_rate/heart_rate_service.c
     motion/motion_service.c
     qa/qa_service.c
+    stopwatch/stopwatch_service.c
     time/time_service.c
     timer/timer_service.c
     tts/tts_service.c

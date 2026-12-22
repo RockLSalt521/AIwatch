@@ -2,6 +2,7 @@ find_package(Threads REQUIRED)
 
 target_sources(aiwatch_ui PRIVATE
     app.c
+    alarm_manager.c
     display_port.c
     heart_rate_round.c
     lvgl_loop.c

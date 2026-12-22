@@ -1,4 +1,5 @@
 #include "countdown_view.h"
+#include "clock_controls.h"
 #include "services/timer/timer_service.h"
 
 #include <stdio.h>
@@ -55,13 +56,9 @@ static lv_obj_t *add_countdown_button(lv_obj_t *parent, const char *text,
                                       lv_event_cb_t callback,
                                       struct countdown_view *view)
 {
-    lv_obj_t *button = lv_button_create(parent);
-    lv_obj_set_size(button, 96, 44);
-    lv_obj_align(button, LV_ALIGN_TOP_LEFT, x, y);
-
-    lv_obj_t *label = lv_label_create(button);
-    lv_label_set_text(label, text);
-    lv_obj_center(label);
+    uint32_t color = callback == toggle_countdown ? 0x176B60 : 0x2B435C;
+    lv_obj_t *button = clock_button(parent, 96, 44, x, y, color);
+    lv_obj_t *label = clock_button_text(button, text);
     lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, view);
     return label;
 }
@@ -76,9 +73,9 @@ void countdown_view_create(lv_obj_t *screen, struct countdown_view *view,
 
     update_time_label(view);
     view->action_label =
-        add_countdown_button(screen, action_text(view->timer->state), 16,
+        add_countdown_button(screen, action_text(view->timer->state), -54,
                              buttons_y, toggle_countdown, view);
-    add_countdown_button(screen, "Reset", 128, buttons_y, reset_countdown, view);
+    add_countdown_button(screen, "Reset", 54, buttons_y, reset_countdown, view);
 }
 
 void countdown_view_update(struct countdown_view *view)

@@ -6,6 +6,12 @@
 
 int audio_playback_wav(const char *device, const char *path)
 {
+    return audio_playback_wav_controlled(device, path, NULL);
+}
+
+int audio_playback_wav_controlled(const char *device, const char *path,
+                                  const struct audio_playback_control *control)
+{
     if (device == NULL || path == NULL) {
         return -EINVAL;
     }
@@ -47,9 +53,9 @@ int audio_playback_wav(const char *device, const char *path)
 
     int status = -EIO;
     if (frames_read == info.frames && close_status == 0) {
-        status = audio_playback_pcm16(device, samples, sample_count,
-                                      (unsigned int)info.samplerate,
-                                      (unsigned int)info.channels);
+        status = audio_playback_pcm16_controlled(device, samples, sample_count,
+                                                 (unsigned int)info.samplerate,
+                                                 (unsigned int)info.channels, control);
     }
 
     free(samples);

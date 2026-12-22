@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "aiwatch_version.h"
+#include "alarm_manager.h"
 #include "display_port.h"
 #include "lvgl_loop.h"
 #include "motion_monitor.h"
@@ -10,15 +11,16 @@
 #include "lcd.h"
 #include "heart_rate_round.h"
 #include "services/timer/timer_service.h"
-#include "ui/components/countdown_view.h"
 #include "ui/components/focus_notice.h"
 #include "ui/screens/apps_screen.h"
+#include "ui/screens/clock_screen.h"
 #include "ui/screens/face_screen.h"
 #include "ui/screens/focus_screen.h"
 #include "ui/screens/heart_rate_screen.h"
 #include "ui/screens/info_screen.h"
 #include "ui/screens/motion_screen.h"
 #include "ui/screens/settings_screen.h"
+#include "ui/screens/stopwatch_screen.h"
 #include "ui/screens/timer_screen.h"
 #include "ui/screens/voice_screen.h"
 #include "ui/screens/watchface.h"
@@ -45,12 +47,15 @@ static void stop_app(int signum)
     running = 0;
 }
 
+static const char usb_audio_device[] = "plughw:CARD=Device,DEV=0";
+
 #define VOICE_TEMP_TEMPLATE "/tmp/aiwatch-voice-XXXXXX"
 #define VOICE_QUESTION_SUFFIX "/question.wav"
 #define VOICE_REPLY_SUFFIX "/reply.wav"
 
 struct voice_session {
     struct voice_round round;
+    const struct alarm_service *alarm;
     struct voice_screen_view view;
     enum voice_round_state shown_state;
     const char *reply_path;
@@ -78,7 +83,7 @@ static int finish_voice_session(struct voice_session *voice)
 static void start_voice_session(lv_event_t *event)
 {
     struct voice_session *voice = lv_event_get_user_data(event);
-    if (voice->round.thread_active) {
+    if (voice->round.thread_active || voice->alarm->state == ALARM_RINGING) {
         return;
     }
 
@@ -102,7 +107,7 @@ static void start_voice_session(lv_event_t *event)
              voice->temp_dir, VOICE_REPLY_SUFFIX);
 
     const char *reply_path = use_asr ? voice->generated_reply_path : voice->reply_path;
-    int status = voice_round_start(&voice->round, "plughw:CARD=Device,DEV=0",
+    int status = voice_round_start(&voice->round, usb_audio_device,
                                    voice->question_path, reply_path);
     if (status < 0) {
         finish_voice_session(voice);
@@ -204,9 +209,10 @@ static int run_ui(int lcd_fd)
     };
     struct timer_service countdown;
     timer_service_init(&countdown, 60U * 1000U);
-    struct countdown_view timer_view = {
-        .timer = &countdown,
+    struct timer_screen_view timer_view = {
+        .countdown = { .timer = &countdown },
     };
+    struct stopwatch_screen_view stopwatch_view = {0};
 
     struct timer_service focus_timer;
     timer_service_init(&focus_timer, FOCUS_DEFAULT_DURATION_MS);
@@ -241,7 +247,15 @@ static int run_ui(int lcd_fd)
         return EXIT_FAILURE;
     }
 
+    struct alarm_manager alarm_manager = {0};
+    struct clock_screen_view clock_view = {
+        .alarm = &alarm_manager.alarm,
+        .timer = &timer_view,
+        .focus = &focus_timer,
+        .stopwatch = &stopwatch_view.watch,
+    };
     struct voice_session voice = {
+        .alarm = &alarm_manager.alarm,
         .reply_path = getenv("AIWATCH_VOICE_REPLY_WAV"),
         .shown_state = VOICE_ROUND_IDLE,
     };
@@ -299,8 +313,14 @@ static int run_ui(int lcd_fd)
                                                       &blood_oxygen_status_label,
                                                       &health_motion_hint);
         motion_screen = motion_screen_create(&motion_view, reset_motion_steps, &motion);
-        apps_screen_connect(screen, info_screen, settings_screen, timer_screen,
-                            focus_screen, voice_screen, heart_rate_screen, motion_screen);
+        /* 闹钟提示层最后创建，响铃时覆盖其他提醒。 */
+        focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
+        lv_obj_t *alarm_screen = alarm_manager_create(&alarm_manager, display, usb_audio_device);
+        lv_obj_t *stopwatch_screen = stopwatch_screen_create(&stopwatch_view);
+        lv_obj_t *clock_screen = clock_screen_create(&clock_view, alarm_screen, timer_screen,
+                                                     focus_screen, stopwatch_screen);
+        apps_screen_connect(screen, info_screen, settings_screen, clock_screen,
+                            voice_screen, heart_rate_screen, motion_screen);
 
         const int motion_status = motion_monitor_start(&motion);
         if (motion_status != 0) {
@@ -308,7 +328,6 @@ static int run_ui(int lcd_fd)
         }
 
         face_screen_connect(screen, &face_playback);
-        focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
     }
 
     /* 主动更新日期和时间，首帧写入成功后再点亮背光。 */
@@ -320,10 +339,12 @@ static int run_ui(int lcd_fd)
 
     /* 每轮先更新倒计时，再处理 LVGL 任务和熄屏检查。 */
     while (running && !display_state.failed) {
-        countdown_view_update(&timer_view);
+        timer_screen_update(&timer_view);
         focus_screen_update(&focus_view);
 
-        if (timer_service_take_completion(&focus_timer)) {
+        const bool alarm_ringing = alarm_manager_update(&alarm_manager, display, &voice.round);
+        /* 同时到点时保留专注完成事件，停止闹钟后再显示。 */
+        if (!alarm_ringing && timer_service_take_completion(&focus_timer)) {
             /* 自动唤醒屏幕，并从这次提示重新计算空闲时间。 */
             screen_idle_start(&idle, display);
             focus_notice_show(&completion_notice);
@@ -395,7 +416,7 @@ static int run_ui(int lcd_fd)
             oxygen_revision != shown_blood_oxygen_revision;
 
         screen_idle_set_keep_awake(&idle, display,
-            face_playing || contact_active || holding_last_reading);
+            alarm_ringing || face_playing || contact_active || holding_last_reading);
 
         if (!contact_active) {
             first_bpm_shown = false;
@@ -470,9 +491,17 @@ static int run_ui(int lcd_fd)
         shown_blood_oxygen_revision = oxygen_revision;
         shown_as_last_reading = holding_last_reading;
 
+        /* 计时和绘制分开，熄屏或响铃覆盖期间不重绘秒表和时钟首页。 */
+        lv_obj_t *active = lv_display_get_screen_active(display);
+        bool show_clock = touch_available && idle.backlight_on && !alarm_ringing;
+        clock_screen_update(&clock_view, show_clock && active == clock_view.screen);
+        stopwatch_screen_update(&stopwatch_view, show_clock && active == stopwatch_view.screen);
+
         update_voice_session(&voice);
         lvgl_loop_step(display, &idle, touch_available);
     }
+    alarm_manager_stop(&alarm_manager);
+    voice_round_interrupt(&voice.round);
     motion_monitor_stop(&motion);
     heart_rate_round_deinit(&heart_rate);
 

@@ -27,6 +27,7 @@ struct asr_model;
 struct voice_round {
     pthread_t thread;
     atomic_int state;
+    atomic_bool interrupted;
     bool thread_active;
     const char *device;
     const char *question_path;
@@ -50,6 +51,8 @@ int voice_round_start(struct voice_round *round, const char *device,
 enum voice_round_state voice_round_get_state(const struct voice_round *round);
 bool voice_round_request_finish(struct voice_round *round);
 bool voice_round_request_cancel(struct voice_round *round);
+/* 闹钟优先，录音、转写、合成及播放期间均可发出中断。 */
+void voice_round_interrupt(struct voice_round *round);
 int voice_round_join(struct voice_round *round);
 
 #endif

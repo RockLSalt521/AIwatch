@@ -1,4 +1,5 @@
 #include "focus_screen.h"
+#include "ui/components/clock_controls.h"
 #include "services/timer/timer_service.h"
 
 #include <stddef.h>
@@ -49,19 +50,13 @@ static void create_preset_buttons(lv_obj_t *screen,
                                   struct focus_screen_view *view)
 {
     for (size_t i = 0; i < FOCUS_PRESET_COUNT; ++i) {
-        lv_obj_t *button = lv_button_create(screen);
+        lv_obj_t *button = clock_button(screen, 51, 38, -84 + (int32_t)i * 56, 46, 0x2B3F55);
         view->preset_buttons[i] = button;
-
-        lv_obj_set_size(button, 52, 34);
-        lv_obj_align(button, LV_ALIGN_TOP_LEFT, 7 + (int32_t)i * 58, 50);
-        lv_obj_set_style_bg_color(button, lv_color_hex(0x2B3F55), 0);
         lv_obj_set_style_bg_color(button, lv_color_hex(0x237666),
                                    LV_STATE_CHECKED);
         lv_obj_set_style_opa(button, LV_OPA_60, LV_STATE_DISABLED);
 
-        lv_obj_t *label = lv_label_create(button);
-        lv_label_set_text(label, focus_presets[i].label);
-        lv_obj_center(label);
+        clock_button_text(button, focus_presets[i].label);
         lv_obj_add_event_cb(button, select_preset, LV_EVENT_CLICKED, view);
     }
 
@@ -70,21 +65,13 @@ static void create_preset_buttons(lv_obj_t *screen,
 
 lv_obj_t *focus_screen_create(struct focus_screen_view *view)
 {
-    lv_obj_t *screen = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(screen, lv_color_hex(0x111822), 0);
-    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
-    lv_obj_set_scrollable(screen, false);
-
-    lv_obj_t *title = lv_label_create(screen);
-    lv_label_set_text(title, "Focus");
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(title, lv_color_hex(0xF3F4F6), 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 16, 14);
+    lv_obj_t *screen = clock_page();
+    clock_label(screen, "Focus", &lv_font_montserrat_20, 0xF3F4F6, 16, 12);
 
     lv_obj_t *face = face_view_create(screen, 30, &view->face);
     lv_obj_align(face, LV_ALIGN_TOP_MID, -36, 11);
 
-    countdown_view_create(screen, &view->countdown, -20, 156);
+    countdown_view_create(screen, &view->countdown, -20, 160);
     create_preset_buttons(screen, view);
 
     return screen;

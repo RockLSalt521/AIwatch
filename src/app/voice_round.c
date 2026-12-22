@@ -2,6 +2,7 @@
 
 #include "voice_round.h"
 #include "services/audio/audio_capture.h"
+#include "services/audio/audio_playback.h"
 #include "services/qa/qa_service.h"
 #include "services/tts/tts_service.h"
 #ifdef AIWATCH_HAVE_VOSK
@@ -19,6 +20,9 @@ static enum audio_capture_action recording_action(void *context)
     const struct voice_round *round = context;
     enum voice_round_state state = voice_round_get_state(round);
 
+    if (atomic_load(&round->interrupted)) {
+        return AUDIO_CAPTURE_CANCEL;
+    }
     if (state == VOICE_ROUND_FINISHING) {
         return AUDIO_CAPTURE_FINISH;
     }
@@ -89,9 +93,12 @@ static void *run_voice_round(void *context)
 {
     struct voice_round *round = context;
 
-    int status = audio_capture_wav_controlled(
-        round->device, round->question_path, VOICE_MAX_RECORD_SECONDS,
-        recording_action, round);
+    int status = -ECANCELED;
+    if (!atomic_load(&round->interrupted)) {
+        status = audio_capture_wav_controlled(
+            round->device, round->question_path, VOICE_MAX_RECORD_SECONDS,
+            recording_action, round);
+    }
 
     enum voice_round_state final_state = VOICE_ROUND_FAILED;
     bool use_asr = voice_round_uses_asr(round);
@@ -102,14 +109,14 @@ static void *run_voice_round(void *context)
         status = -ECANCELED;
     }
 
-    if (status == 0 && use_asr) {
+    if (status == 0 && use_asr && !atomic_load(&round->interrupted)) {
         status = transcribe_question(round);
         if (status < 0) {
             final_state = VOICE_ROUND_TRANSCRIPTION_FAILED;
         }
     }
 
-    if (status == 0 && use_asr) {
+    if (status == 0 && use_asr && !atomic_load(&round->interrupted)) {
         /* 发布转写结果供界面读取，同时在后台生成回复。 */
         atomic_store(&round->state, VOICE_ROUND_PREPARING_REPLY);
         status = prepare_reply(round);
@@ -120,8 +127,13 @@ static void *run_voice_round(void *context)
         }
     }
 
-    if (status == 0) {
-        status = audio_playback_wav(round->device, round->reply_path);
+    /* 转写或合成已经在执行时，允许该步骤返回，但不再播放旧回复。 */
+    if (status == 0 && !atomic_load(&round->interrupted)) {
+        const struct audio_playback_control control = { .cancel = &round->interrupted };
+        status = audio_playback_wav_controlled(round->device, round->reply_path, &control);
+    }
+    if (atomic_load(&round->interrupted)) {
+        status = -ECANCELED;
     }
 
     if (status == 0) {
@@ -149,9 +161,18 @@ bool voice_round_request_cancel(struct voice_round *round)
                                           VOICE_ROUND_CANCELING);
 }
 
+void voice_round_interrupt(struct voice_round *round)
+{
+    if (round->thread_active) {
+        atomic_store(&round->interrupted, true);
+        voice_round_request_cancel(round);
+    }
+}
+
 void voice_round_init(struct voice_round *round, const char *asr_model_path)
 {
     atomic_init(&round->state, VOICE_ROUND_IDLE);
+    atomic_init(&round->interrupted, false);
     round->thread_active = false;
     round->asr_model_path = asr_model_path;
     round->asr_model = NULL;
@@ -185,6 +206,7 @@ int voice_round_start(struct voice_round *round, const char *device,
     round->question_path = question_path;
     round->reply_path = reply_path;
     round->transcript[0] = '\0';
+    atomic_store(&round->interrupted, false);
     atomic_store(&round->state, VOICE_ROUND_RECORDING);
 
     int status = pthread_create(&round->thread, NULL, run_voice_round, round);
