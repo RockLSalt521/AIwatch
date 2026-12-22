@@ -36,6 +36,18 @@ target_compile_definitions(lvgl PUBLIC
 add_executable(aiwatch_ui src/lcd.c)
 target_include_directories(aiwatch_ui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+# 仅构建 aiwatch_ui 时生成版本，确保并行编译前头文件已经就绪。
+set(AIWATCH_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_custom_target(aiwatch_version
+    COMMAND "${CMAKE_COMMAND}" "-DOUTPUT_DIR=${AIWATCH_GENERATED_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_version.cmake"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    BYPRODUCTS "${AIWATCH_GENERATED_DIR}/aiwatch_version.h"
+    VERBATIM
+)
+add_dependencies(aiwatch_ui aiwatch_version)
+target_include_directories(aiwatch_ui PRIVATE "${AIWATCH_GENERATED_DIR}")
+
 find_package(PkgConfig REQUIRED)
 
 add_subdirectory(src/app)

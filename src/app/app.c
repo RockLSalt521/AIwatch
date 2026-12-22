@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "aiwatch_version.h"
 #include "display_port.h"
 #include "lvgl_loop.h"
 #include "motion_monitor.h"
@@ -30,6 +31,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -486,8 +488,19 @@ static int run_ui(int lcd_fd)
 }
 
 
-int main(void)
+int main(int argc, char *argv[])
 {
+    /* 查询版本时直接退出，避免与正在运行的服务抢占硬件。 */
+    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+        puts("AIWatch Git: " AIWATCH_GIT_VERSION
+             "  Build: " AIWATCH_BUILD_DATE " " AIWATCH_BUILD_TIME);
+        return EXIT_SUCCESS;
+    }
+    if (argc != 1) {
+        fprintf(stderr, "Usage: %s [--version]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
     int lcd_fd = lcd_open();
     if (lcd_fd < 0) {
         perror("LCD initialization");
