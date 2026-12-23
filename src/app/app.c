@@ -221,7 +221,9 @@ static int run_ui(int lcd_fd)
     };
     struct focus_notice completion_notice = {0};
     struct face_screen_view face_playback = {0};
+    struct motion_monitor motion = {0};
     struct settings_view settings = {
+        .wrist = { .enabled = true, .watch_normal = MOTION_AXIS_POS_Z },
         .idle = &idle,
         .volume_device = "hw:Device",
     };
@@ -268,7 +270,7 @@ static int run_ui(int lcd_fd)
     lv_obj_t *blood_oxygen_status_label = NULL;
     lv_obj_t *health_motion_hint = NULL;
     bool health_motion_shown = false;
-    struct motion_monitor motion = {0};
+    uint32_t wrist_wakes = 0;
     struct motion_screen_view motion_view = {0};
     struct motion_snapshot movement = {0};
     lv_obj_t *motion_screen = NULL;
@@ -301,6 +303,13 @@ static int run_ui(int lcd_fd)
     struct touch_port touch;
     bool touch_available = touch_port_start(&touch, display, &idle);
     if (touch_available) {
+        const int motion_status = motion_monitor_start(&motion, settings.wrist);
+        if (motion_status == 0) {
+            settings.motion = &motion;
+        } else {
+            fprintf(stderr, "Motion worker start failed: %d\n", motion_status);
+        }
+
         lv_obj_t *info_screen = info_screen_create();
         lv_obj_t *settings_screen = settings_screen_create(&settings);
         lv_obj_t *timer_screen = timer_screen_create(&timer_view);
@@ -321,11 +330,6 @@ static int run_ui(int lcd_fd)
                                                      focus_screen, stopwatch_screen);
         apps_screen_connect(screen, info_screen, settings_screen, clock_screen,
                             voice_screen, heart_rate_screen, motion_screen);
-
-        const int motion_status = motion_monitor_start(&motion);
-        if (motion_status != 0) {
-            fprintf(stderr, "Motion worker start failed: %d\n", motion_status);
-        }
 
         face_screen_connect(screen, &face_playback);
     }
@@ -361,9 +365,14 @@ static int run_ui(int lcd_fd)
             motion_available = motion_monitor_read(&motion, &movement);
             if (motion_available && movement.wrist_raise && !idle.backlight_on) {
                 screen_idle_start(&idle, display);
+                /* 只统计由抬腕触发的熄屏到亮屏，不含触摸和闹钟。 */
+                if (wrist_wakes < UINT32_MAX) {
+                    ++wrist_wakes;
+                }
             }
             if (motion_visible) {
-                motion_screen_update(&motion_view, motion_available ? &movement : NULL);
+                motion_screen_update(&motion_view, motion_available ? &movement : NULL,
+                                     wrist_wakes);
             }
         }
         was_motion_visible = motion_visible;
@@ -382,7 +391,7 @@ static int run_ui(int lcd_fd)
 
         /* 表体晃动用于提示，光学读数仍按现有信号质量判定。 */
         const bool show_health_motion = contact_active && motion_available &&
-            movement.ready && movement.moving;
+            movement.ready && movement.health_motion;
         if (health_motion_hint != NULL && show_health_motion != health_motion_shown) {
             lv_obj_set_hidden(health_motion_hint, !show_health_motion);
             health_motion_shown = show_health_motion;

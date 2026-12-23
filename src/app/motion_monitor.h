@@ -12,14 +12,15 @@ struct motion_monitor {
     pthread_mutex_t mutex;
     atomic_bool stop_requested;
     bool started;
-    bool available;
-    bool reset_requested;
-    bool wrist_pending;
-    struct motion_snapshot snapshot;
+    struct motion_service service;
+    uint64_t wrist_pending_until_ms;
 };
 
 /* 调用方将 monitor 初始化为 {0}，并在同一应用线程中调用这些入口。 */
-int motion_monitor_start(struct motion_monitor *monitor);
+int motion_monitor_start(struct motion_monitor *monitor,
+                         struct motion_wrist_config wrist);
+bool motion_monitor_configure_wrist(struct motion_monitor *monitor,
+                                    struct motion_wrist_config wrist);
 void motion_monitor_stop(struct motion_monitor *monitor);
 bool motion_monitor_read(struct motion_monitor *monitor, struct motion_snapshot *snapshot);
 void motion_monitor_reset_steps(struct motion_monitor *monitor);

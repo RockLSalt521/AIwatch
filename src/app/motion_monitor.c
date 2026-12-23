@@ -10,6 +10,7 @@
 
 enum {
     SAMPLE_INTERVAL_MS = 20,
+    MAX_SNAPSHOT_AGE_MS = 300,
     REOPEN_INTERVAL_MS = 1000,
     MAX_READ_FAILURES = 3,
 };
@@ -23,38 +24,31 @@ static uint64_t motion_now_ms(void)
     return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
 }
 
-static void publish_snapshot(struct motion_monitor *monitor,
-                             const struct motion_snapshot *snapshot)
+static void publish_sample(struct motion_monitor *monitor,
+                           const struct mpu6050_sample *sample)
 {
+    /* I2C 读写在锁外完成，配置、清零和样本更新共用一把锁。 */
     pthread_mutex_lock(&monitor->mutex);
-    monitor->available = snapshot != NULL;
-    if (snapshot != NULL) {
-        monitor->snapshot = *snapshot;
-        /* 合并瞬时抬腕事件，等主循环读取后再清除。 */
-        monitor->wrist_pending = monitor->wrist_pending || snapshot->wrist_raise;
+    if (sample == NULL) {
+        motion_service_invalidate(&monitor->service);
+        monitor->wrist_pending_until_ms = 0;
     } else {
-        monitor->wrist_pending = false;
+        const uint64_t now = motion_now_ms();
+        motion_service_update(&monitor->service, sample->accel_g, sample->gyro_dps, now);
+        if (!monitor->service.snapshot.ready) {
+            monitor->wrist_pending_until_ms = 0;
+        } else if (monitor->service.snapshot.wrist_raise) {
+            /* 主循环约每 100 ms 读取一次，过期事件不补触发。 */
+            monitor->wrist_pending_until_ms = now + MAX_SNAPSHOT_AGE_MS;
+        }
     }
     pthread_mutex_unlock(&monitor->mutex);
-}
-
-static bool take_reset_request(struct motion_monitor *monitor)
-{
-    pthread_mutex_lock(&monitor->mutex);
-    const bool requested = monitor->reset_requested;
-    monitor->reset_requested = false;
-    pthread_mutex_unlock(&monitor->mutex);
-    return requested;
 }
 
 static void *sample_motion(void *context)
 {
     struct motion_monitor *monitor = context;
     struct mpu6050_i2c device = { .fd = -1 };
-    struct motion_service motion;
-
-    /* 芯片 +Z 与屏幕正面同向。安装翻面时改为 MOTION_AXIS_NEG_Z。 */
-    motion_service_init(&motion, MOTION_AXIS_POS_Z);
 
     uint64_t retry_at = 0;
     int last_open_error = 0;
@@ -62,10 +56,6 @@ static void *sample_motion(void *context)
     const struct timespec pause = { .tv_nsec = SAMPLE_INTERVAL_MS * 1000000L };
 
     while (!atomic_load(&monitor->stop_requested)) {
-        if (take_reset_request(monitor)) {
-            motion_service_reset_steps(&motion);
-        }
-
         if (device.fd < 0 && motion_now_ms() >= retry_at) {
             if (mpu6050_i2c_open(&device)) {
                 fprintf(stderr, "Motion: MPU6050 on i2c-3 at 0x%02x\n",
@@ -87,13 +77,10 @@ static void *sample_motion(void *context)
             struct mpu6050_sample sample;
             if (mpu6050_i2c_read(&device, &sample)) {
                 read_failures = 0;
-                motion_service_update(&motion, sample.accel_g, sample.gyro_dps,
-                                      motion_now_ms());
-                const struct motion_snapshot snapshot = motion_service_get_snapshot(&motion);
-                publish_snapshot(monitor, &snapshot);
+                publish_sample(monitor, &sample);
             } else {
                 const int error = errno;
-                publish_snapshot(monitor, NULL);
+                publish_sample(monitor, NULL);
                 if (++read_failures >= MAX_READ_FAILURES) {
                     fprintf(stderr, "Motion: sensor read failed: %s\n", strerror(error));
                     mpu6050_i2c_close(&device);
@@ -109,13 +96,16 @@ static void *sample_motion(void *context)
     return NULL;
 }
 
-int motion_monitor_start(struct motion_monitor *monitor)
+int motion_monitor_start(struct motion_monitor *monitor,
+                         struct motion_wrist_config wrist)
 {
     int status = pthread_mutex_init(&monitor->mutex, NULL);
     if (status != 0) {
         return status;
     }
 
+    motion_service_init(&monitor->service, wrist);
+    monitor->wrist_pending_until_ms = 0;
     atomic_init(&monitor->stop_requested, false);
     status = pthread_create(&monitor->thread, NULL, sample_motion, monitor);
     if (status != 0) {
@@ -146,21 +136,37 @@ bool motion_monitor_read(struct motion_monitor *monitor, struct motion_snapshot 
     }
 
     pthread_mutex_lock(&monitor->mutex);
-    const bool available = monitor->available;
+    const uint64_t now = motion_now_ms();
+    const bool available = monitor->service.snapshot.ready &&
+        now - monitor->service.last_sample_ms <= MAX_SNAPSHOT_AGE_MS;
     if (available) {
-        *snapshot = monitor->snapshot;
-        snapshot->wrist_raise = monitor->wrist_pending;
+        *snapshot = motion_service_get_snapshot(&monitor->service);
+        snapshot->wrist_raise = now < monitor->wrist_pending_until_ms;
     }
-    monitor->wrist_pending = false;
+    monitor->wrist_pending_until_ms = 0;
     pthread_mutex_unlock(&monitor->mutex);
     return available;
+}
+
+bool motion_monitor_configure_wrist(struct motion_monitor *monitor,
+                                    struct motion_wrist_config wrist)
+{
+    if (!monitor->started) {
+        return false;
+    }
+
+    pthread_mutex_lock(&monitor->mutex);
+    motion_service_configure_wrist(&monitor->service, wrist);
+    monitor->wrist_pending_until_ms = 0;
+    pthread_mutex_unlock(&monitor->mutex);
+    return true;
 }
 
 void motion_monitor_reset_steps(struct motion_monitor *monitor)
 {
     if (monitor->started) {
         pthread_mutex_lock(&monitor->mutex);
-        monitor->reset_requested = true;
+        motion_service_reset_steps(&monitor->service);
         pthread_mutex_unlock(&monitor->mutex);
     }
 }

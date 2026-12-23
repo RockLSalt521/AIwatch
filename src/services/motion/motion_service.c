@@ -5,14 +5,18 @@
 #include <string.h>
 
 enum {
-    MOTION_MAX_SAMPLE_GAP_MS = 250,
+    MOTION_MAX_SAMPLE_GAP_MS = 100,
+    HEALTH_CONFIRM_SAMPLES = 3,
+    HEALTH_HOLD_MS = 600,
     MOTION_HOLD_MS = 450,
     STEP_MIN_PULSE_MS = 40,
     STEP_MAX_PULSE_MS = 380,
     STEP_MIN_INTERVAL_MS = 270,
     STEP_MAX_INTERVAL_MS = 1200,
     STEP_CONFIRMATION_COUNT = 3,
-    WRIST_MAX_TURN_MS = 1000,
+    STEP_INTERVAL_RATIO_PERCENT = 165,
+    WRIST_AWAY_MS = 100,
+    WRIST_MAX_TURN_MS = 1350,
     WRIST_SETTLE_MS = 160,
     WRIST_COOLDOWN_MS = 1500
 };
@@ -47,6 +51,34 @@ static void add_steps(struct motion_service *service, unsigned count)
     service->snapshot.steps += count;
 }
 
+/* 用两个相邻峰值的时间差判断步频，波形回落快慢不影响步间隔。 */
+static void accept_peak(struct motion_service *service, uint64_t peak_ms)
+{
+    const uint64_t interval = peak_ms - service->last_step_peak_ms;
+    if (service->step_sequence != 0 && interval < STEP_MIN_INTERVAL_MS) {
+        return;
+    }
+    service->last_step_peak_ms = peak_ms;
+
+    if (service->step_sequence == 0 || interval > STEP_MAX_INTERVAL_MS) {
+        service->step_sequence = 1;
+    } else if (service->step_sequence == 1) {
+        service->step_sequence = 2;
+    } else if (service->step_sequence < STEP_CONFIRMATION_COUNT) {
+        /* 起步节奏差异过大时保留最近两峰，避免把单次晃动算进来。 */
+        const uint64_t previous = service->last_step_interval_ms;
+        const uint64_t longer = interval > previous ? interval : previous;
+        const uint64_t shorter = interval < previous ? interval : previous;
+        if (longer * 100 <= shorter * STEP_INTERVAL_RATIO_PERCENT) {
+            service->step_sequence = STEP_CONFIRMATION_COUNT;
+            add_steps(service, STEP_CONFIRMATION_COUNT);
+        }
+    } else {
+        add_steps(service, 1);
+    }
+    service->last_step_interval_ms = interval;
+}
+
 static void update_steps(struct motion_service *service, float step_signal_g,
                          uint64_t now_ms)
 {
@@ -54,35 +86,26 @@ static void update_steps(struct motion_service *service, float step_signal_g,
         if (step_signal_g >= step_peak_g) {
             service->step_pulse_active = true;
             service->step_pulse_started_ms = now_ms;
+            service->pulse_peak_ms = now_ms;
+            service->pulse_peak_g = step_signal_g;
+            service->pulse_samples = 1;
         }
         return;
     }
     if (step_signal_g > step_release_g) {
+        ++service->pulse_samples;
+        if (step_signal_g > service->pulse_peak_g) {
+            service->pulse_peak_g = step_signal_g;
+            service->pulse_peak_ms = now_ms;
+        }
         return;
     }
 
     service->step_pulse_active = false;
-    const uint64_t pulse_ms = now_ms - service->step_pulse_started_ms;
-    if (pulse_ms < STEP_MIN_PULSE_MS || pulse_ms > STEP_MAX_PULSE_MS) {
-        return;
-    }
-
-    const uint64_t interval_ms = now_ms - service->last_step_peak_ms;
-    if (service->step_sequence > 0 && interval_ms < STEP_MIN_INTERVAL_MS) {
-        return;
-    }
-
-    service->last_step_peak_ms = now_ms;
-    /* 连续三个节奏合理的峰才确认起步，减少单次挥动误计。 */
-    if (service->step_sequence == 0 || interval_ms > STEP_MAX_INTERVAL_MS) {
-        service->step_sequence = 1;
-    } else if (service->step_sequence < STEP_CONFIRMATION_COUNT) {
-        ++service->step_sequence;
-        if (service->step_sequence == STEP_CONFIRMATION_COUNT) {
-            add_steps(service, STEP_CONFIRMATION_COUNT);
-        }
-    } else {
-        add_steps(service, 1);
+    const uint64_t width_ms = now_ms - service->step_pulse_started_ms;
+    if (service->pulse_samples >= 2 &&
+        width_ms >= STEP_MIN_PULSE_MS && width_ms <= STEP_MAX_PULSE_MS) {
+        accept_peak(service, service->pulse_peak_ms);
     }
 }
 
@@ -94,7 +117,7 @@ static float watch_up_alignment(const struct motion_service *service)
         return 0.0f;
     }
 
-    switch (service->watch_normal) {
+    switch (service->wrist.watch_normal) {
     case MOTION_AXIS_POS_X:
         return gravity[0] / gravity_length;
     case MOTION_AXIS_NEG_X:
@@ -114,53 +137,65 @@ static float watch_up_alignment(const struct motion_service *service)
 static bool detect_wrist_raise(struct motion_service *service, float turn_dps,
                                float accel_length_g, uint64_t now_ms)
 {
-    const float alignment = watch_up_alignment(service);
-    const bool facing_away = alignment <= 0.30f;
-    const bool in_view = alignment >= 0.65f;
+    if (!service->wrist.enabled || now_ms < service->wrist_rearm_at_ms) {
+        return false;
+    }
 
-    /* 先离开可读姿态，再检测抬腕转动和停稳。 */
+    const float alignment = watch_up_alignment(service);
+    const bool stable_g = fabsf(accel_length_g - 1.0f) <= 0.18f;
+    const bool away = alignment <= 0.35f && stable_g && turn_dps <= 35.0f;
+    const bool in_view = alignment >= 0.65f;
+    const bool turning = turn_dps >= 38.0f;
+    const bool settled = in_view && stable_g && turn_dps <= 25.0f;
+
+    /* 持续放下后才允许触发，转动至少连续两帧，过滤单点尖峰。 */
     switch (service->wrist_phase) {
     case MOTION_WRIST_WAIT_AWAY:
-        if (now_ms >= service->wrist_rearm_at_ms && facing_away && turn_dps <= 25.0f) {
+        if (away) {
+            service->wrist_started_ms = now_ms;
+            service->wrist_phase = MOTION_WRIST_ARMING;
+        }
+        return false;
+    case MOTION_WRIST_ARMING:
+        if (!away) {
+            service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
+        } else if (now_ms - service->wrist_started_ms >= WRIST_AWAY_MS) {
             service->wrist_phase = MOTION_WRIST_ARMED;
         }
         return false;
     case MOTION_WRIST_ARMED:
         if (in_view) {
             service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
-        } else if (turn_dps >= 45.0f) {
+        } else if (turning) {
             service->wrist_started_ms = now_ms;
-            service->wrist_phase = MOTION_WRIST_TURNING;
+            service->wrist_phase = MOTION_WRIST_STARTING;
         }
+        return false;
+    case MOTION_WRIST_STARTING:
+        service->wrist_phase = turning ? MOTION_WRIST_TURNING : MOTION_WRIST_ARMED;
         return false;
     case MOTION_WRIST_TURNING:
     case MOTION_WRIST_SETTLING:
         break;
     }
 
-    if (now_ms - service->wrist_started_ms > WRIST_MAX_TURN_MS) {
+    /* 转动限时内开始停稳即可，另留完整的观察时间。 */
+    const uint64_t elapsed = now_ms - service->wrist_started_ms;
+    if (service->wrist_phase == MOTION_WRIST_SETTLING && settled) {
+        if (now_ms - service->wrist_settled_since_ms >= WRIST_SETTLE_MS) {
+            service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
+            service->wrist_rearm_at_ms = now_ms + WRIST_COOLDOWN_MS;
+            return true;
+        }
+    } else if (elapsed > WRIST_MAX_TURN_MS) {
         service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
-        return false;
-    }
-
-    const bool settled = in_view && turn_dps <= 25.0f &&
-                         fabsf(accel_length_g - 1.0f) <= 0.18f;
-    if (!settled) {
-        service->wrist_phase = MOTION_WRIST_TURNING;
-        return false;
-    }
-    if (service->wrist_phase == MOTION_WRIST_TURNING) {
+    } else if (settled) {
         service->wrist_settled_since_ms = now_ms;
         service->wrist_phase = MOTION_WRIST_SETTLING;
-        return false;
+    } else {
+        service->wrist_phase = MOTION_WRIST_TURNING;
     }
-    if (now_ms - service->wrist_settled_since_ms < WRIST_SETTLE_MS) {
-        return false;
-    }
-
-    service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
-    service->wrist_rearm_at_ms = now_ms + WRIST_COOLDOWN_MS;
-    return true;
+    return false;
 }
 
 static void start_sample_window(struct motion_service *service, const float accel_g[3],
@@ -171,12 +206,14 @@ static void start_sample_window(struct motion_service *service, const float acce
     service->snapshot.ready = true;
     service->snapshot.moving = false;
     service->moving_until_ms = 0;
+    service->snapshot.health_motion = false;
+    service->health_hold_until_ms = 0;
+    service->health_motion_samples = 0;
     service->last_sample_ms = now_ms;
     service->step_baseline_g = magnitude(accel_g);
     service->step_pulse_active = false;
     service->step_sequence = 0;
     service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
-    service->wrist_rearm_at_ms = now_ms;
 
     for (size_t axis = 0; axis < 3; ++axis) {
         service->snapshot.gyro_dps[axis] = gyro_dps[axis] - service->gyro_bias_dps[axis];
@@ -184,9 +221,56 @@ static void start_sample_window(struct motion_service *service, const float acce
     update_tilt(service);
 }
 
-void motion_service_init(struct motion_service *service, enum motion_axis watch_normal)
+static void update_motion_flags(struct motion_service *service, float turn_dps,
+                                float acceleration_change, uint64_t now_ms)
 {
-    *service = (struct motion_service){ .watch_normal = watch_normal };
+    const bool moving = turn_dps >= 28.0f || acceleration_change >= 0.15f;
+    if (moving) {
+        service->moving_until_ms = now_ms + MOTION_HOLD_MS;
+    }
+    service->snapshot.moving = now_ms < service->moving_until_ms;
+
+    /* Health 连续多帧晃动才提示，轻微余振期间保持提示，避免闪烁。 */
+    const bool lingering = service->snapshot.health_motion &&
+                           (turn_dps >= 18.0f || acceleration_change >= 0.09f);
+    if (moving || lingering) {
+        if (service->health_motion_samples < HEALTH_CONFIRM_SAMPLES) {
+            ++service->health_motion_samples;
+        }
+        if (service->health_motion_samples >= HEALTH_CONFIRM_SAMPLES) {
+            service->health_hold_until_ms = now_ms + HEALTH_HOLD_MS;
+        }
+    } else {
+        service->health_motion_samples = 0;
+    }
+    service->snapshot.health_motion = now_ms < service->health_hold_until_ms;
+}
+
+void motion_service_configure_wrist(struct motion_service *service,
+                                    struct motion_wrist_config wrist)
+{
+    if ((unsigned)wrist.watch_normal > MOTION_AXIS_NEG_Z) {
+        wrist.watch_normal = MOTION_AXIS_POS_Z;
+    }
+    /* 修改安装方向或开关时放弃当前手势，保留步数和零偏。 */
+    service->wrist = wrist;
+    service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
+    service->snapshot.wrist_raise = false;
+}
+
+void motion_service_init(struct motion_service *service, struct motion_wrist_config wrist)
+{
+    *service = (struct motion_service){0};
+    motion_service_configure_wrist(service, wrist);
+}
+
+void motion_service_invalidate(struct motion_service *service)
+{
+    /* 恢复后的首帧由 start_sample_window 重新建立基线。 */
+    service->snapshot.ready = false;
+    service->snapshot.moving = false;
+    service->snapshot.health_motion = false;
+    service->snapshot.wrist_raise = false;
 }
 
 void motion_service_update(struct motion_service *service, const float accel_g[3],
@@ -195,8 +279,7 @@ void motion_service_update(struct motion_service *service, const float accel_g[3
     service->snapshot.wrist_raise = false;
     for (size_t axis = 0; axis < 3; ++axis) {
         if (!isfinite(accel_g[axis]) || !isfinite(gyro_dps[axis])) {
-            service->snapshot.ready = false;
-            service->snapshot.moving = false;
+            motion_service_invalidate(service);
             return;
         }
     }
@@ -235,10 +318,7 @@ void motion_service_update(struct motion_service *service, const float accel_g[3
         }
     }
 
-    if (turn_dps >= 28.0f || acceleration_change >= 0.15f) {
-        service->moving_until_ms = now_ms + MOTION_HOLD_MS;
-    }
-    service->snapshot.moving = now_ms < service->moving_until_ms;
+    update_motion_flags(service, turn_dps, acceleration_change, now_ms);
 
     const float step_alpha = elapsed_s / (0.65f + elapsed_s);
     service->step_baseline_g += step_alpha * (accel_length_g - service->step_baseline_g);

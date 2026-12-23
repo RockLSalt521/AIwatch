@@ -54,7 +54,8 @@ lv_obj_t *motion_screen_create(struct motion_screen_view *view,
 }
 
 void motion_screen_update(struct motion_screen_view *view,
-                          const struct motion_snapshot *snapshot)
+                          const struct motion_snapshot *snapshot,
+                          uint32_t wrist_wakes)
 {
     char text[96];
     if (snapshot == NULL) {
@@ -73,7 +74,9 @@ void motion_screen_update(struct motion_screen_view *view,
         return;
     }
 
-    update_label(view->status_label, snapshot->moving ? "Moving" : "Still");
+    snprintf(text, sizeof text, "%s    Wakes: %" PRIu32,
+             snapshot->moving ? "Moving" : "Still", wrist_wakes);
+    update_label(view->status_label, text);
 
     snprintf(text, sizeof text, "g: X%+.2f Y%+.2f Z%+.2f",
              snapshot->accel_g[0], snapshot->accel_g[1], snapshot->accel_g[2]);

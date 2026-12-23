@@ -2,6 +2,7 @@
 #define AIWATCH_MOTION_SCREEN_H
 
 #include <lvgl/lvgl.h>
+#include <stdint.h>
 
 struct motion_snapshot;
 
@@ -19,6 +20,7 @@ lv_obj_t *motion_screen_create(struct motion_screen_view *view,
 
 /* 传入 NULL 时显示传感器不可用。 */
 void motion_screen_update(struct motion_screen_view *view,
-                          const struct motion_snapshot *snapshot);
+                          const struct motion_snapshot *snapshot,
+                          uint32_t wrist_wakes);
 
 #endif
