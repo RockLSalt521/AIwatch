@@ -10,10 +10,10 @@ AIWatch 是运行在 Orange Pi 3B 上的智能手表原型。项目使用 Ubuntu
 | --- | --- | --- |
 | 第一页 | Info | 查看硬件信息、当前程序的 Git 版本和构建时间 |
 | 第一页 | Settings | 调节熄屏时间、USB 音量、抬腕亮屏开关和屏幕方向 |
-| 第一页 | Motion | 查看步数、抬腕唤醒次数、运动状态、三轴读数和姿态角 |
+| 第一页 | Motion | 查看今日与本次步数、抬腕唤醒次数、运动状态、三轴读数和姿态角 |
 | 第一页 | Clock | 在同一页查看闹钟、倒计时、专注钟和秒表的状态 |
 | 第二页 | Voice | 录音后用 Vosk 离线转写中文问题，用 eSpeak NG 播报时间、星期或日期 |
-| 第二页 | Health | 查看指尖心率和估算血氧，持续接触时周期性刷新 |
+| 第二页 | Health | 查看指尖心率、估算血氧和已保存记录数，持续接触时周期性刷新 |
 
 ### Clock
 
@@ -29,8 +29,9 @@ AIWatch 是运行在 Orange Pi 3B 上的智能手表原型。项目使用 Ubuntu
 - `Screen off` 可选 15、30、60 秒，默认 30 秒。熄屏后的第一次触摸只唤醒背光，松手后再点才操作界面。
 - `Raise to wake` 默认开启。关闭后仍可触摸唤醒，计步和 Health 的晃动检测继续工作。
 - `Screen axis` 表示**指向屏幕正面的 MPU6050 轴**，默认 `+Z`。每点一次依次切换 `+Z → -Z → +X → -X → +Y → -Y → +Z`。原来为 `+Z` 的模块翻面后可选 `-Z`。该选项仅影响抬腕判断，三轴和 Pitch、Roll 仍按芯片坐标显示。
-- `Session steps` 在连续三个节奏相近的步峰后回补起步步数。`Reset steps` 只清本次步数。`Wakes` 统计熄屏后由抬腕触发的亮屏次数，触摸、闹钟和亮屏时抬腕均不计入。
-- 当前步数、唤醒次数、熄屏时间和抬腕配置仅在本次程序运行期间保留。音量直接读写 USB 声卡。
+- `Today` 按本地日期累计，跨日切换到当天记录。`Session` 统计本次运行的步数，连续三个节奏相近的步峰会回补起步步数。`Reset session` 只清本次计步，保留今日总数。
+- `Wakes` 仅在本次运行期间统计由抬腕触发的亮屏。触摸、闹钟和亮屏时抬腕均不计入。
+- 熄屏时间、USB 音量、抬腕开关和屏幕方向会在下次启动时恢复。声卡缺席时显示 `No audio`，保留已有音量，接回 `hw:Device` 后自动尝试恢复。
 
 ## 目录结构
 
@@ -43,7 +44,8 @@ AIwatch/
 │   ├── upgrade.sh            # 编译、备份、安装、重启和失败回滚
 │   └── check_version.sh      # 核对版本、自启状态和运行文件
 ├── tests/
-│   └── motion_service_test.c # 合成运动样本测试
+│   ├── motion_service_test.c # 合成运动样本测试
+│   └── storage_service_test.c # 隔离数据库与跨日测试
 ├── examples/
 │   └── lcd_first_frame.c     # LCD 硬件测试示例
 └── src/
@@ -63,6 +65,7 @@ AIwatch/
     │   ├── heart_rate/       # 指尖接触判断、脉搏峰检测和 BPM 估算
     │   ├── motion/           # 姿态、计步、抬腕和晃动判断
     │   ├── qa/               # 本地时间、星期和日期问答
+    │   ├── storage/          # SQLite 建表、设置、每日步数与 Health 记录
     │   ├── stopwatch/        # 秒表和分段计时
     │   ├── time/             # Linux 本地时间读取
     │   ├── timer/            # 可设定时长的倒计时服务
@@ -78,7 +81,7 @@ AIwatch/
 
 ## 构建
 
-在 Orange Pi 上安装 C/C++ 编译环境、Git、CMake 3.21 或更新版本，以及提供 `wiringPi` 链接库的 wiringOP。图形版还需要 `pkg-config`、`libasound2-dev`、`libsndfile1-dev` 和 `libfreetype-dev`。首次配置时，CMake 会获取项目固定版本的 LVGL。
+在 Orange Pi 上安装 C/C++ 编译环境、Git、CMake 3.21 或更新版本，以及提供 `wiringPi` 链接库的 wiringOP。图形版还需要 `pkg-config`、`libasound2-dev`、`libsndfile1-dev`、`libfreetype-dev` 和 `libsqlite3-dev`（SQLite ≥ 3.24）。若本机只有 `libsqlite3.so.0`，CMake 也可使用 `build/sqlite-headers/sqlite3.h` 作为对应版本的头文件。清理整个 `build` 或换机后，建议安装系统开发包。首次配置时，CMake 会获取项目固定版本的 LVGL。
 
 语音问答构建还需要 `libjson-c-dev`。下载并解压 Vosk 0.3.45 的 Linux ARM64 库和中文小模型 `vosk-model-small-cn-0.22`。运行时用 `espeak-ng` 合成中文回复，用 `fonts-wqy-zenhei` 显示屏幕上的转写文字。 [Vosk 发布包](https://github.com/alphacep/vosk-api/releases/tag/v0.3.45) [Vosk 中文模型](https://alphacephei.com/vosk/models)
 
@@ -109,6 +112,17 @@ cc -std=c17 -Wall -Wextra -Isrc tests/motion_service_test.c \
 
 预期输出 `[PASS] Motion service: steps, Health hint, wrist wake`。测试覆盖静置、单点冲击、起步节奏、采样中断、六个安装方向和晃动提示。佩戴准确率需另做实机测试。
 
+### 本地存储测试
+
+先完成 CMake 配置，再从项目根目录构建独立测试目标。测试只在 `/tmp` 中创建私有临时目录，使用合成数据检查本地午夜、未校时数据补记、重复刷新、写锁重试和正常退出后的恢复。测试不操作硬件，不修改系统时间，也不打开正式数据库。
+
+```bash
+cmake --build build/cmake-debug --target storage_test --parallel 2 &&
+./build/cmake-debug/storage_test
+```
+
+预期最后一行为 `[PASS] Storage: settings, steps, midnight, clock sync, Health, restart`。
+
 ### 前台运行
 
 在已配置开机服务的设备上，先停服务，避免两个进程同时操作 LCD 和传感器。
@@ -122,6 +136,9 @@ sudo env AIWATCH_ASR_MODEL_DIR=/opt/aiwatch/models/vosk-model-small-cn-0.22 \
 
 - **Clock** 将熄屏时间设为 15 秒，把闹钟设在约 2 分钟后，启动秒表后离开页面，等屏幕熄灭。到点应亮屏提醒。停止闹钟后回到秒表，确认计时连续。
 - **Voice** 开始录音，说一句「现在几点了」，点 `Finish` 后检查中文转写和播报。Settings 显示 `No audio` 或闹钟提示 `Audio unavailable` 时，用 `cat /proc/asound/cards` 检查 USB 声卡。当前音量设备为 `hw:Device`，播放设备为 `plughw:CARD=Device,DEV=0`。
+
+- **P3 恢复验收** 修改四项设置并行走一段距离，记录 `Today`。点 `Reset session` 后只有 `Session` 归零。进入 Health，保持接触等两次刷新，`Saved` 应只加一。移指保留 `Last` 时不增加，再次接触并得到有效值后再加一。
+- 按 `Ctrl+C` 正常退出，重新运行同一前台程序。校时后核对设置、当天步数和 `Saved`，本次步数从零开始。正式安装后再重启设备复核同样的项目。
 
 完成前台测试后按 `Ctrl+C`，再恢复已安装的开机程序。
 
@@ -181,11 +198,24 @@ git status --short --branch
 
 重启设备后再次执行 `./scripts/check_version.sh`，确认输出 `[PASS]`，再在 Info 核对 Git 版本和构建时间。本机没有 RTC 备用电池，验证闹钟和日期前用 `timedatectl` 检查系统已校时、时区为 `Asia/Shanghai`。
 
-## 下一阶段计划（P3，尚未实现）
+## P3 本地数据
 
-1. 保存熄屏时间、音量、抬腕开关和安装方向，重启后恢复。
-2. 按本地日期累计步数，保留本次计步和清零功能，处理当天重启与跨日。
-3. 按指尖接触记录有效的 Health 测量，同一轮的周期刷新更新同一条记录，避免重复保存 `Last`。历史浏览和趋势统计安排在 P4。
+数据库默认位于 `/var/lib/aiwatch/aiwatch.db`，与源码、构建目录和升级脚本备份的程序文件分开。当前服务和前台程序均以 root 运行，首次启动创建权限为 `0700` 的专用目录。可将 `AIWATCH_DB_PATH` 指向已有私有目录中的绝对文件路径以隔离测试。数据库包含个人数据，请单独备份并限制访问。P3 只在本机保存，不连接网站或上传数据。
+
+| 表 | 记录规则 |
+| --- | --- |
+| `settings` | 单行配置，含稳定的 `device_id`。未读到声卡时音量可为空，0 表示最低音量档 |
+| `daily_activity` | 本地日期为主键，累计当日有效步数。清除本次步数不修改该表 |
+| `health_records` | 每次接触对应唯一 `record_id`，首次有效读数建档。后续刷新分别更新最新有效 BPM 和估算血氧，缺项为空，移指显示不写库 |
+| `pending_steps` | 暂存未校时的计步增量，按 Linux 启动标识和开机秒数区分 |
+
+时间字段 `measured_at`、`updated_at` 使用 Unix 秒。无 RTC 备用电池时，校时前 Motion 显示 `Waiting for time`，Health 记录的测量时间暂为空。校时后按本次开机内的采样时间回填并分日。若整次开机都未校时，原始记录保留待核对，后一次开机不会猜测其日期。仅在人工确认系统时间正确时，可在启动前指定 `AIWATCH_TRUST_CLOCK=1`。
+
+`src/app/data_manager.c` 用单独线程批量提交。步数一般每 15 秒保存一次，设置变化、首次有效接触、有效血氧刷新、跨日和正常退出会提前提交。突然断电可能丢失尚未提交的增量。数据库打开失败时保留原文件，界面仍可使用，Health 显示 `Storage offline`。运行中写入失败会重试，退出时最多额外重试两次。长时间不可写且队列已满时会记录错误，后续数据可能丢失。
+
+## 下一阶段计划（P4）
+
+展示步数目标、活动时长、最近 7 天趋势和 Health 历史明细。
 
 ## 如何新增功能
 

@@ -1,9 +1,20 @@
 #include "settings_screen.h"
+#include "app/data_manager.h"
 #include "app/motion_monitor.h"
 #include "app/screen_idle.h"
 #include "services/audio/audio_volume.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <unistd.h>
+
+static void save_preferences(struct settings_view *view)
+{
+    data_manager_settings(view->storage, (struct watch_preferences){
+        .timeout_seconds = view->idle->timeout_seconds,
+        .volume_percent = view->volume_percent,
+        .wrist = view->wrist,
+    });
+}
 
 static void update_timeout_label(struct settings_view *view)
 {
@@ -23,32 +34,72 @@ static void select_timeout(lv_event_t *event)
                             lv_obj_get_display(view->timeout_label),
                             option->seconds);
     update_timeout_label(view);
+    save_preferences(view);
 }
 
 enum { VOLUME_STEP_PERCENT = 5 };
 
-static void update_volume_label(struct settings_view *view)
+static void read_volume(struct settings_view *view, bool remember)
 {
     unsigned int percent;
-    if (audio_volume_get_percent(view->volume_device, &percent) < 0) {
+    if (audio_volume_get_percent(view->volume_device, &percent) < 0 || percent > 100) {
+        view->volume_ready = false;
         lv_label_set_text(view->volume_label, "No audio");
         return;
     }
 
+    view->volume_ready = true;
+    if ((remember || view->volume_percent < 0) && (int)percent != view->volume_percent) {
+        view->volume_percent = (int)percent;
+        save_preferences(view);
+    }
     char text[32];
     snprintf(text, sizeof text, "Volume: %u%%", percent);
     lv_label_set_text(view->volume_label, text);
 }
 
+void settings_screen_poll_audio(struct settings_view *view)
+{
+    /* hw:Device 热插拔时仅恢复一次。声卡不在时保留已保存的音量。 */
+    if (access("/proc/asound/Device", F_OK) != 0) {
+        if (view->volume_ready) {
+            view->volume_ready = false;
+            lv_label_set_text(view->volume_label, "No audio");
+        }
+        return;
+    }
+    if (view->volume_ready) {
+        return;
+    }
+    if (view->volume_percent >= 0 &&
+        audio_volume_set_percent(view->volume_device, (unsigned)view->volume_percent) < 0) {
+        lv_label_set_text(view->volume_label, "Volume error");
+        return;
+    }
+    read_volume(view, false);
+}
+
 static void refresh_volume(lv_event_t *event)
 {
-    update_volume_label(lv_event_get_user_data(event));
+    struct settings_view *view = lv_event_get_user_data(event);
+    if (view->volume_ready) {
+        read_volume(view, false);
+    } else {
+        settings_screen_poll_audio(view);
+    }
 }
 
 static void change_volume(struct settings_view *view, int step)
 {
+    if (!view->volume_ready) {
+        settings_screen_poll_audio(view);
+        if (!view->volume_ready) {
+            return;
+        }
+    }
     unsigned int current;
     if (audio_volume_get_percent(view->volume_device, &current) < 0) {
+        view->volume_ready = false;
         lv_label_set_text(view->volume_label, "No audio");
         return;
     }
@@ -66,7 +117,7 @@ static void change_volume(struct settings_view *view, int step)
     }
 
     /* 显示声卡实际设置的音量。 */
-    update_volume_label(view);
+    read_volume(view, true);
 }
 
 static void lower_volume(lv_event_t *event)
@@ -118,6 +169,7 @@ static void apply_wrist(struct settings_view *view, struct motion_wrist_config n
 {
     if (view->motion != NULL && motion_monitor_configure_wrist(view->motion, next)) {
         view->wrist = next;
+        save_preferences(view);
     }
     refresh_wrist(view);
 }
@@ -201,7 +253,7 @@ lv_obj_t *settings_screen_create(struct settings_view *view)
     }
 
     view->volume_label = lv_label_create(screen);
-    lv_label_set_text(view->volume_label, "Volume");
+    lv_label_set_text(view->volume_label, "No audio");
     lv_obj_set_style_text_color(view->volume_label, lv_color_hex(0xF3F4F6), 0);
     lv_obj_align(view->volume_label, LV_ALIGN_TOP_MID, 0, 87);
 
@@ -212,5 +264,6 @@ lv_obj_t *settings_screen_create(struct settings_view *view)
     view->wake_value = add_wrist_row(screen, view, "Raise to wake", 121, toggle_wake);
     view->axis_value = add_wrist_row(screen, view, "Screen axis", 165, cycle_axis);
     refresh_wrist(view);
+    settings_screen_poll_audio(view);
     return screen;
 }

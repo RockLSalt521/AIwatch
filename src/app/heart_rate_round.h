@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 enum heart_rate_round_state {
     HEART_RATE_ROUND_IDLE,
@@ -23,7 +24,11 @@ enum blood_oxygen_round_state {
 };
 
 
+struct data_manager;
+
 struct heart_rate_round {
+    struct data_manager *storage;
+    uint64_t contact_id;
     pthread_t thread;
     atomic_bool stop_requested;
     atomic_int state;

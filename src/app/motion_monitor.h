@@ -7,7 +7,10 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
+struct data_manager;
+
 struct motion_monitor {
+    struct data_manager *storage;
     pthread_t thread;
     pthread_mutex_t mutex;
     atomic_bool stop_requested;

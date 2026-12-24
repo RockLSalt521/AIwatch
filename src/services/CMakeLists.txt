@@ -1,3 +1,8 @@
+# 优先使用系统开发包。板上仅有运行库时可使用同版本的本地头文件。
+find_path(SQLite3_INCLUDE_DIR NAMES sqlite3.h PATHS "${PROJECT_SOURCE_DIR}/build/sqlite-headers")
+find_library(SQLite3_LIBRARY NAMES sqlite3 libsqlite3.so.0)
+find_package(SQLite3 3.24 REQUIRED)
+
 target_sources(aiwatch_ui PRIVATE
     alarm/alarm_service.c
     audio/audio_capture.c
@@ -10,12 +15,28 @@ target_sources(aiwatch_ui PRIVATE
     heart_rate/heart_rate_service.c
     motion/motion_service.c
     qa/qa_service.c
+    storage/storage_service.c
     stopwatch/stopwatch_service.c
     time/time_service.c
     timer/timer_service.c
     tts/tts_service.c
 )
-target_link_libraries(aiwatch_ui PRIVATE m)
+target_link_libraries(aiwatch_ui PRIVATE m SQLite::SQLite3)
+
+find_package(Threads REQUIRED)
+add_executable(storage_test EXCLUDE_FROM_ALL
+    "${PROJECT_SOURCE_DIR}/tests/storage_service_test.c"
+    "${PROJECT_SOURCE_DIR}/src/app/data_manager.c"
+    storage/storage_service.c
+)
+set_target_properties(storage_test PROPERTIES
+    C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
+)
+target_include_directories(storage_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_options(storage_test PRIVATE -Wall -Wextra)
+target_link_libraries(storage_test PRIVATE SQLite::SQLite3 Threads::Threads)
+
 set(AIWATCH_VOSK_DIR "" CACHE PATH "Directory containing vosk_api.h and libvosk.so")
 
 # 配置了 Vosk 库目录时，把离线转写服务编入 aiwatch_ui。

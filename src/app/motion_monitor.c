@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "motion_monitor.h"
+#include "data_manager.h"
 #include "drivers/mpu6050/mpu6050_i2c.h"
 
 #include <errno.h>
@@ -29,6 +30,7 @@ static void publish_sample(struct motion_monitor *monitor,
 {
     /* I2C 读写在锁外完成，配置、清零和样本更新共用一把锁。 */
     pthread_mutex_lock(&monitor->mutex);
+    const uint32_t before = monitor->service.snapshot.steps;
     if (sample == NULL) {
         motion_service_invalidate(&monitor->service);
         monitor->wrist_pending_until_ms = 0;
@@ -42,7 +44,13 @@ static void publish_sample(struct motion_monitor *monitor,
             monitor->wrist_pending_until_ms = now + MAX_SNAPSHOT_AGE_MS;
         }
     }
+    const uint32_t after = monitor->service.snapshot.steps;
     pthread_mutex_unlock(&monitor->mutex);
+
+    /* 按增量记入今日步数。保留起步回补，手动清零只影响本次会话。 */
+    if (after > before) {
+        data_manager_steps(monitor->storage, after - before);
+    }
 }
 
 static void *sample_motion(void *context)

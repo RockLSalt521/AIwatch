@@ -8,3 +8,9 @@ build/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
+
+# 本机数据和 SQLite 临时文件
+aiwatch.db
+aiwatch.db-journal
+aiwatch.db-wal
+aiwatch.db-shm

@@ -32,20 +32,21 @@ lv_obj_t *motion_screen_create(struct motion_screen_view *view,
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(screen, false);
 
-    lv_obj_t *title = create_label(screen, "Motion", 14, 0xF3F4F6);
+    lv_obj_t *title = create_label(screen, "Motion", 6, 0xF3F4F6);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-    view->steps_label = create_label(screen, "Session steps: 0", 47, 0xF3F4F6);
-    view->status_label = create_label(screen, "Waiting for samples", 79, 0xAFC0CC);
-    view->accel_label = create_label(screen, "Accel (g): --", 103, 0xAFC0CC);
-    view->gyro_label = create_label(screen, "Gyro (dps): --", 125, 0xAFC0CC);
-    view->angle_label = create_label(screen, "Pitch / Roll: --", 147, 0xAFC0CC);
+    view->today_label = create_label(screen, "Today: --", 33, 0x68E5BA);
+    view->steps_label = create_label(screen, "Session: 0", 55, 0xF3F4F6);
+    view->status_label = create_label(screen, "Waiting for samples", 78, 0xAFC0CC);
+    view->accel_label = create_label(screen, "Accel (g): --", 101, 0xAFC0CC);
+    view->gyro_label = create_label(screen, "Gyro (dps): --", 123, 0xAFC0CC);
+    view->angle_label = create_label(screen, "Pitch / Roll: --", 145, 0xAFC0CC);
 
     lv_obj_t *reset_button = lv_button_create(screen);
-    lv_obj_set_size(reset_button, 128, 34);
+    lv_obj_set_size(reset_button, 158, 34);
     lv_obj_align(reset_button, LV_ALIGN_TOP_MID, 0, 173);
 
     lv_obj_t *reset_label = lv_label_create(reset_button);
-    lv_label_set_text(reset_label, "Reset steps");
+    lv_label_set_text(reset_label, "Reset session");
     lv_obj_center(reset_label);
     lv_obj_add_event_cb(reset_button, reset_callback, LV_EVENT_SHORT_CLICKED,
                         reset_context);
@@ -55,13 +56,19 @@ lv_obj_t *motion_screen_create(struct motion_screen_view *view,
 
 void motion_screen_update(struct motion_screen_view *view,
                           const struct motion_snapshot *snapshot,
-                          uint32_t wrist_wakes)
+                          uint32_t wrist_wakes, int64_t today, bool clock_pending)
 {
     char text[96];
-    if (snapshot == NULL) {
-        update_label(view->steps_label, "Session steps: --");
+    if (today < 0) {
+        update_label(view->today_label, clock_pending ? "Waiting for time" : "Storage offline");
     } else {
-        snprintf(text, sizeof text, "Session steps: %" PRIu32, snapshot->steps);
+        snprintf(text, sizeof text, "Today: %" PRId64, today);
+        update_label(view->today_label, text);
+    }
+    if (snapshot == NULL) {
+        update_label(view->steps_label, "Session: --");
+    } else {
+        snprintf(text, sizeof text, "Session: %" PRIu32, snapshot->steps);
         update_label(view->steps_label, text);
     }
 

@@ -2,6 +2,7 @@
 
 #include "aiwatch_version.h"
 #include "alarm_manager.h"
+#include "data_manager.h"
 #include "display_port.h"
 #include "lvgl_loop.h"
 #include "motion_monitor.h"
@@ -27,6 +28,7 @@
 
 #include <lvgl/lvgl.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -204,9 +206,7 @@ static int run_ui(int lcd_fd)
 {
     /* 应用持有运行期间的状态，页面和设备回调只借用其地址。 */
     struct watchface_view watch = {0};
-    struct screen_idle idle = {
-        .timeout_seconds = 30U,
-    };
+    struct screen_idle idle = {0};
     struct timer_service countdown;
     timer_service_init(&countdown, 60U * 1000U);
     struct timer_screen_view timer_view = {
@@ -223,7 +223,6 @@ static int run_ui(int lcd_fd)
     struct face_screen_view face_playback = {0};
     struct motion_monitor motion = {0};
     struct settings_view settings = {
-        .wrist = { .enabled = true, .watch_normal = MOTION_AXIS_POS_Z },
         .idle = &idle,
         .volume_device = "hw:Device",
     };
@@ -249,6 +248,19 @@ static int run_ui(int lcd_fd)
         return EXIT_FAILURE;
     }
 
+    /* 恢复配置后再启动触摸和运动线程，避免第一帧使用错误的安装方向。 */
+    struct watch_preferences prefs = {
+        .timeout_seconds = 30U, .volume_percent = -1,
+        .wrist = { .enabled = true, .watch_normal = MOTION_AXIS_POS_Z },
+    };
+    struct data_manager *storage = data_manager_start(&prefs);
+    idle.timeout_seconds = prefs.timeout_seconds;
+    settings.wrist = prefs.wrist;
+    settings.volume_percent = prefs.volume_percent;
+    settings.storage = storage;
+    motion.storage = storage;
+    uint32_t audio_polled_at = lv_tick_get();
+
     struct alarm_manager alarm_manager = {0};
     struct clock_screen_view clock_view = {
         .alarm = &alarm_manager.alarm,
@@ -265,6 +277,10 @@ static int run_ui(int lcd_fd)
 
     struct heart_rate_round heart_rate;
     heart_rate_round_init(&heart_rate);
+    heart_rate.storage = storage;
+    lv_obj_t *health_history = NULL;
+    int64_t shown_records = -2;
+    uint32_t history_polled_at = 0;
     lv_obj_t *heart_rate_screen = NULL;
     lv_obj_t *heart_rate_status_label = NULL;
     lv_obj_t *blood_oxygen_status_label = NULL;
@@ -320,7 +336,7 @@ static int run_ui(int lcd_fd)
                                 &voice);
         heart_rate_screen = heart_rate_screen_create(&heart_rate_status_label,
                                                       &blood_oxygen_status_label,
-                                                      &health_motion_hint);
+                                                      &health_motion_hint, &health_history);
         motion_screen = motion_screen_create(&motion_view, reset_motion_steps, &motion);
         /* 闹钟提示层最后创建，响铃时覆盖其他提醒。 */
         focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
@@ -357,6 +373,11 @@ static int run_ui(int lcd_fd)
 
         bool face_playing = face_screen_update(&face_playback, display);
 
+        if (touch_available && lv_tick_elaps(audio_polled_at) >= 2000u) {
+            audio_polled_at = lv_tick_get();
+            settings_screen_poll_audio(&settings);
+        }
+
         const bool motion_visible = motion_screen != NULL &&
             lv_display_get_screen_active(display) == motion_screen;
         if ((motion_visible && !was_motion_visible) ||
@@ -371,14 +392,31 @@ static int run_ui(int lcd_fd)
                 }
             }
             if (motion_visible) {
+                const struct storage_snapshot saved = data_manager_read(storage);
                 motion_screen_update(&motion_view, motion_available ? &movement : NULL,
-                                     wrist_wakes);
+                                     wrist_wakes, saved.today,
+                                     saved.today < 0 && saved.records >= 0);
             }
         }
         was_motion_visible = motion_visible;
 
         const bool heart_rate_visible = heart_rate_screen != NULL &&
             lv_display_get_screen_active(display) == heart_rate_screen;
+        if (heart_rate_visible && health_history != NULL &&
+            (shown_records == -2 || lv_tick_elaps(history_polled_at) >= 250u)) {
+            history_polled_at = lv_tick_get();
+            const int64_t records = data_manager_read(storage).records;
+            if (records != shown_records) {
+                if (records < 0) {
+                    lv_label_set_text(health_history, "Storage offline");
+                } else {
+                    char text[40];
+                    snprintf(text, sizeof text, "Saved: %" PRId64, records);
+                    lv_label_set_text(health_history, text);
+                }
+                shown_records = records;
+            }
+        }
         const enum heart_rate_round_state heart_rate_state =
             heart_rate_round_update(&heart_rate, heart_rate_visible);
 
@@ -513,6 +551,8 @@ static int run_ui(int lcd_fd)
     voice_round_interrupt(&voice.round);
     motion_monitor_stop(&motion);
     heart_rate_round_deinit(&heart_rate);
+    /* 两个采样线程退出后，统一提交队列中剩余的设置、步数和测量。 */
+    data_manager_stop(storage);
 
     /* 先回收音频线程，再释放应用和界面资源。 */
     finish_voice_session(&voice);

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "heart_rate_round.h"
+#include "data_manager.h"
 
 #include "drivers/max30102/max30102_i2c.h"
 #include "services/blood_oxygen/blood_oxygen_reference.h"
@@ -208,6 +209,7 @@ static void update_blood_oxygen(
             fprintf(stderr, "Blood Oxygen: R_beat=%.3f after %.2f s (%zu samples)\n",
                     result.beat_ratio, elapsed, window->count);
             if (spo2 != 0) {
+                data_manager_health(round->storage, round->contact_id, 0, spo2);
                 fprintf(stderr, "Blood Oxygen reference: Est_SpO2=%u%% after %.2f s\n",
                         spo2, elapsed);
             } else {
@@ -307,6 +309,8 @@ static enum heart_rate_round_state monitor_contact(struct heart_rate_round *roun
         }
 
         if (measurement_count == 0) {
+            /* 每次确认接触只分配一个序号，离页后再进入也不会复用。 */
+            ++round->contact_id;
             oxygen.count = 0;
             oxygen.started_at = sampled_at;
             oxygen.early_checked = false;
@@ -368,6 +372,10 @@ static enum heart_rate_round_state monitor_contact(struct heart_rate_round *roun
         }
 
         atomic_store(&round->state, state);
+        if (state == HEART_RATE_ROUND_VALID) {
+            data_manager_health(round->storage, round->contact_id,
+                                atomic_load(&round->bpm), 0);
+        }
         if (!live) {
             fprintf(stderr, "Heart Rate: %s after %.2f s (%zu samples, %.2f Hz)\n",
                     state == HEART_RATE_ROUND_VALID ? "valid" : "unstable",
@@ -415,6 +423,8 @@ static void *run_sensor(void *context)
 
 void heart_rate_round_init(struct heart_rate_round *round)
 {
+    round->storage = NULL;
+    round->contact_id = 0;
     atomic_init(&round->stop_requested, false);
     atomic_init(&round->state, HEART_RATE_ROUND_IDLE);
     atomic_init(&round->bpm, 0);
