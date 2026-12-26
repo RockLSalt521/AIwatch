@@ -8,13 +8,22 @@ AIWatch 是运行在 Orange Pi 3B 上的智能手表原型。项目使用 Ubuntu
 
 | Apps 位置 | 入口 | 用途 |
 | --- | --- | --- |
-| 第一页 | Info | 查看硬件信息、当前程序的 Git 版本和构建时间 |
+| 第一页 | Info | 查看版本、构建时间、硬件、CPU、内存和传感器采样状态 |
 | 第一页 | Settings | 调节熄屏时间、USB 音量、抬腕亮屏开关和屏幕方向 |
 | 第一页 | Motion | 查看今日与本次步数、抬腕唤醒次数、运动状态、三轴读数和姿态角 |
 | 第一页 | Clock | 在同一页查看闹钟、倒计时、专注钟和秒表的状态 |
 | 第二页 | Voice | 录音后用 Vosk 离线转写中文问题，用 eSpeak NG 播报时间、星期或日期 |
 | 第二页 | Health | 查看指尖心率、估算血氧和已保存记录数，持续接触时周期性刷新 |
 | 第二页 | Stats | 查看今日目标、步行时长、七天趋势和健康历史 |
+
+### Info
+
+默认打开 **About**，保留硬件、Git 版本、构建日期和时间。点 **System** 切换到系统状态。只在系统页可见且亮屏时每秒向后台请求一次快照，切换回 About、离页或熄屏后停止请求。初次进入或唤醒后的 CPU 需要两次采样，暂时显示 `--`，无效读数也用 `--` 标识。
+
+- **CPU (all)** 按全机统计，空闲包含 iowait。**App CPU** 是 AIWatch 所有线程消耗的 CPU 时间除以经过的时间，100% 代表一个核心。
+- **RAM (all)** 以 MemAvailable 和 MemTotal 计算，**App RSS** 是进程常驻内存，单位 MiB。
+- **MPU6050** 复用运动线程的状态。Sampling 表示有新鲜样本，No data 表示暂无有效样本，Stopped 表示线程未启动，I/O error 表示最近一次设备访问失败。
+- **MAX30102** 只在 Health 页采样。Idle 表示空闲，Stopping 表示正在停止，Last error 表示上次测量流程出错。系统页不会主动探测传感器，空闲时无法确认物理连接。
 
 ### Stats
 
@@ -51,9 +60,12 @@ AIwatch/
 ├── lv_conf.h                 # LVGL 配置
 ├── cmake/generate_version.cmake  # 构建时生成版本信息
 ├── scripts/
+│   ├── p5_baseline.py       # 采集单场景负载和逐秒数据
+│   ├── p5_guide.py          # 引导实机操作四个亮屏场景
 │   ├── upgrade.sh            # 编译、备份、安装、重启和失败回滚
 │   └── check_version.sh      # 核对版本、自启状态和运行文件
 ├── tests/
+│   ├── system_test.c         # 系统指标与后台采样启停测试
 │   ├── motion_service_test.c # 合成运动样本测试
 │   └── storage_service_test.c # 隔离数据库与跨日测试
 ├── examples/
@@ -78,6 +90,7 @@ AIwatch/
     │   ├── statistics/       # 目标校验和七天汇总
     │   ├── storage/          # SQLite 建表、设置、活动统计与 Health 历史
     │   ├── stopwatch/        # 秒表和分段计时
+    │   ├── system/           # Linux CPU 和内存快照
     │   ├── time/             # Linux 本地时间读取
     │   ├── timer/            # 可设定时长的倒计时服务
     │   └── tts/              # eSpeak NG 中文语音合成
@@ -109,6 +122,26 @@ cmake --build build/cmake-debug --target aiwatch_ui aiwatch --parallel 2
 `aiwatch_ui` 是图形程序，`./build/cmake-debug/aiwatch` 是独立的命令行时钟。已有构建目录时，日常开发只需构建 `aiwatch_ui`。构建时若工作区有改动或未跟踪文件，Info 和 `--version` 中的 Git 版本会带 `-dirty`。提交代码后需要重新构建才会显示新提交号。
 
 ## 运行与验证
+
+### P5.1 系统状态与性能基线
+
+先按上文配置 CMake。下列测试使用合成计数和 Linux 本机进程读数，不操作 LCD、传感器或数据库。
+
+```bash
+cmake --build build/cmake-debug --target system_test --parallel 2
+./build/cmake-debug/system_test
+```
+
+手表端检查 About 与 System 的切换，确认 CPU 约 1 秒后出现。熄屏再唤醒时 CPU 应重新起算。反复返回 Apps 后重新进入 Info 应先显示 About。检查 Health 退出后 MAX30102 恢复 Idle，并确认 Motion 与抬腕唤醒仍正常。
+
+性能对照时使用相同版本配置和亮度、相同操作节奏，避开后台编译。以下命令默认采样已安装服务。先回到表盘，等屏幕熄灭并放平。熄屏连续测三个 30 秒窗口，然后依照向导完成表盘 10 秒、Apps 20 秒、Stats 20 秒和 Health 30 秒。Health 有效接触可能保存一次实际测量。
+
+```bash
+python3 scripts/p5_baseline.py sleep --rounds 3 --seconds 30
+python3 scripts/p5_guide.py
+```
+
+结果位于 `build/p5/`。场景由操作者确认，程序每秒读取进程和系统计数，P95 使用最近秩。observer_cpu_pct 仅计采样循环自身的 CPU 时间。主线程主动上下文切换次数不能直接换算成唤醒次数、帧率或功耗。单次短测用于定位候选问题，评估优化效果时每个场景建议重复三轮。前台调试可对单场景指定 `--pid`，不要并行启动多个硬件实例。
 
 ### 模拟采样测试
 

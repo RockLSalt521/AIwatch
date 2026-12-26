@@ -18,6 +18,7 @@ target_sources(aiwatch_ui PRIVATE
     statistics/statistics_service.c
     storage/storage_service.c
     stopwatch/stopwatch_service.c
+    system/system_metrics.c
     time/time_service.c
     timer/timer_service.c
     tts/tts_service.c
@@ -38,6 +39,19 @@ set_target_properties(storage_test PROPERTIES
 target_include_directories(storage_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_options(storage_test PRIVATE -Wall -Wextra)
 target_link_libraries(storage_test PRIVATE SQLite::SQLite3 Threads::Threads)
+
+add_executable(system_test EXCLUDE_FROM_ALL
+    "${PROJECT_SOURCE_DIR}/tests/system_test.c"
+    "${PROJECT_SOURCE_DIR}/src/app/system_monitor.c"
+    system/system_metrics.c
+)
+set_target_properties(system_test PROPERTIES
+    C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
+)
+target_include_directories(system_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_options(system_test PRIVATE -Wall -Wextra)
+target_link_libraries(system_test PRIVATE Threads::Threads)
 
 set(AIWATCH_VOSK_DIR "" CACHE PATH "Directory containing vosk_api.h and libvosk.so")
 

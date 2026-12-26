@@ -73,6 +73,7 @@ static void *sample_motion(void *context)
                 last_open_error = 0;
             } else {
                 const int error = errno;
+                atomic_store(&monitor->io_error, true);
                 if (error != last_open_error) {
                     fprintf(stderr, "Motion: could not open MPU6050: %s\n",
                             strerror(error));
@@ -87,8 +88,12 @@ static void *sample_motion(void *context)
             if (mpu6050_i2c_read(&device, &sample)) {
                 read_failures = 0;
                 publish_sample(monitor, &sample);
+                if (atomic_load(&monitor->io_error)) {
+                    atomic_store(&monitor->io_error, false);
+                }
             } else {
                 const int error = errno;
+                atomic_store(&monitor->io_error, true);
                 publish_sample(monitor, NULL);
                 if (++read_failures >= MAX_READ_FAILURES) {
                     fprintf(stderr, "Motion: sensor read failed: %s\n", strerror(error));
@@ -116,6 +121,7 @@ int motion_monitor_start(struct motion_monitor *monitor,
     motion_service_init(&monitor->service, wrist);
     monitor->wrist_pending_until_ms = 0;
     atomic_init(&monitor->stop_requested, false);
+    atomic_init(&monitor->io_error, false);
     status = pthread_create(&monitor->thread, NULL, sample_motion, monitor);
     if (status != 0) {
         pthread_mutex_destroy(&monitor->mutex);

@@ -14,6 +14,7 @@ struct motion_monitor {
     pthread_t thread;
     pthread_mutex_t mutex;
     atomic_bool stop_requested;
+    atomic_bool io_error;
     bool started;
     struct motion_service service;
     uint64_t wrist_pending_until_ms;

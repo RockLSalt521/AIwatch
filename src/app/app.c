@@ -7,6 +7,7 @@
 #include "lvgl_loop.h"
 #include "motion_monitor.h"
 #include "screen_idle.h"
+#include "system_monitor.h"
 #include "touch_port.h"
 #include "voice_round.h"
 #include "lcd.h"
@@ -207,6 +208,8 @@ static int run_ui(int lcd_fd)
 {
     /* 应用持有运行期间的状态，页面和设备回调只借用其地址。 */
     struct watchface_view watch = {0};
+    struct info_screen_view info = {0};
+    struct system_monitor monitor = {0};
     struct screen_idle idle = {0};
     struct timer_service countdown;
     timer_service_init(&countdown, 60U * 1000U);
@@ -328,7 +331,7 @@ static int run_ui(int lcd_fd)
             fprintf(stderr, "Motion worker start failed: %d\n", motion_status);
         }
 
-        lv_obj_t *info_screen = info_screen_create();
+        lv_obj_t *info_screen = info_screen_create(&info);
         lv_obj_t *settings_screen = settings_screen_create(&settings);
         lv_obj_t *timer_screen = timer_screen_create(&timer_view);
         lv_obj_t *focus_screen = focus_screen_create(&focus_view);
@@ -551,9 +554,28 @@ static int run_ui(int lcd_fd)
                             show_clock && !completion_notice.visible && !face_playing &&
                             !contact_active && !holding_last_reading);
 
+        /* 只复用已有采样状态，不能再次读取并消费抬腕事件。 */
+        const bool show_system = show_clock && active == info.screen &&
+            info.show_system && !completion_notice.visible;
+        struct system_metrics metrics;
+        if (system_monitor_poll(&monitor, show_system, show_system ? lv_tick_get() : 0,
+                                &metrics)) {
+            const char *mpu = "Stopped";
+            if (motion.started) {
+                mpu = atomic_load(&motion.io_error) ? "I/O error" :
+                      motion_available ? "Sampling" : "No data";
+            }
+            /* 隐藏 Health 时返回值总为 IDLE，保留线程上次的真实错误。 */
+            const int state = atomic_load(&heart_rate.state);
+            const char *max = state == HEART_RATE_ROUND_ERROR ? "Last error" :
+                              state == HEART_RATE_ROUND_IDLE ? "Idle" : "Stopping";
+            info_screen_update(&info, &metrics, mpu, max);
+        }
+
         update_voice_session(&voice);
         lvgl_loop_step(display, &idle, touch_available);
     }
+    system_monitor_stop(&monitor);
     alarm_manager_stop(&alarm_manager);
     voice_round_interrupt(&voice.round);
     motion_monitor_stop(&motion);
