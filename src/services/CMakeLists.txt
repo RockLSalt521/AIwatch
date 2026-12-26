@@ -15,6 +15,7 @@ target_sources(aiwatch_ui PRIVATE
     heart_rate/heart_rate_service.c
     motion/motion_service.c
     qa/qa_service.c
+    statistics/statistics_service.c
     storage/storage_service.c
     stopwatch/stopwatch_service.c
     time/time_service.c
@@ -28,6 +29,7 @@ add_executable(storage_test EXCLUDE_FROM_ALL
     "${PROJECT_SOURCE_DIR}/tests/storage_service_test.c"
     "${PROJECT_SOURCE_DIR}/src/app/data_manager.c"
     storage/storage_service.c
+    statistics/statistics_service.c
 )
 set_target_properties(storage_test PROPERTIES
     C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF

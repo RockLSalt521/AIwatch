@@ -57,8 +57,8 @@ static void update_apps_page_indicator(lv_event_t *event)
     }
 }
 
-/* 表针只用于绘制，点按和横滑仍由外层按钮处理。 */
-static void clock_hand(lv_obj_t *dial, int32_t w, int32_t h, int32_t x, int32_t y)
+/* 表针和柱状图只用于绘制，触摸交给外层按钮。 */
+static void icon_bar(lv_obj_t *dial, int32_t w, int32_t h, int32_t x, int32_t y)
 {
     lv_obj_t *hand = lv_obj_create(dial);
     lv_obj_remove_style_all(hand);
@@ -95,12 +95,17 @@ static void add_app_button(lv_obj_t *parent, const char *glyph,
     lv_obj_set_scrollable(icon_bg, false);
     lv_obj_align(icon_bg, LV_ALIGN_CENTER, 0, -11);
 
-    if (glyph == NULL) {
+    if (glyph && !*glyph) {
+        lv_obj_set_style_bg_color(icon_bg, lv_color_hex(0x155957), 0);
+        icon_bar(icon_bg, 4, 9, -7, 4);
+        icon_bar(icon_bg, 4, 19, 0, -1);
+        icon_bar(icon_bg, 4, 14, 7, 1);
+    } else if (glyph == NULL) {
         lv_obj_set_style_bg_color(icon_bg, lv_color_hex(0x194A48), 0);
         lv_obj_set_style_border_color(icon_bg, lv_color_hex(0x7BDECA), 0);
         lv_obj_set_style_border_width(icon_bg, 2, 0);
-        clock_hand(icon_bg, 2, 11, 0, -4);
-        clock_hand(icon_bg, 8, 2, 3, 0);
+        icon_bar(icon_bg, 2, 11, 0, -4);
+        icon_bar(icon_bg, 8, 2, 3, 0);
     } else {
         lv_obj_t *icon = lv_label_create(icon_bg);
         lv_label_set_text(icon, glyph);
@@ -117,7 +122,8 @@ static void add_app_button(lv_obj_t *parent, const char *glyph,
 
 void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
                          lv_obj_t *settings, lv_obj_t *clock_page,
-                         lv_obj_t *voice, lv_obj_t *heart_rate, lv_obj_t *motion)
+                         lv_obj_t *voice, lv_obj_t *heart_rate, lv_obj_t *motion,
+                         lv_obj_t *stats)
 {
     lv_obj_t *apps = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(apps, lv_color_hex(0x111822), 0);
@@ -156,8 +162,9 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_app_button(first_page, LV_SYMBOL_SETTINGS, "Settings", 128, 4, settings);
     add_app_button(first_page, "M", "Motion", 16, 76, motion);
     add_app_button(first_page, NULL, "Clock", 128, 76, clock_page);
-    add_app_button(second_page, "V", "Voice", 16, 40, voice);
-    add_app_button(second_page, "H", "Health", 128, 40, heart_rate);
+    add_app_button(second_page, "V", "Voice", 16, 4, voice);
+    add_app_button(second_page, "H", "Health", 128, 4, heart_rate);
+    add_app_button(second_page, "", "Stats", 72, 76, stats);
 
     /* 轻点表盘本身打开 Apps。 */
     lv_obj_set_clickable(home, true);
@@ -171,4 +178,16 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     add_navigation_button(voice, "Back", apps);
     add_navigation_button(heart_rate, "Back", apps);
     add_navigation_button(motion, "Back", apps);
+
+    /* Stats 使用顶部返回，底部留给页码和历史翻页。 */
+    lv_obj_t *back = lv_button_create(stats);
+    lv_obj_set_size(back, 62, 36);
+    lv_obj_align(back, LV_ALIGN_TOP_MID, -71, 9);
+    lv_obj_set_style_pad_all(back, 0, 0);
+    lv_obj_set_style_bg_color(back, lv_color_hex(0x223548), 0);
+    lv_obj_set_style_shadow_width(back, 0, 0);
+    lv_obj_t *caption = lv_label_create(back);
+    lv_label_set_text(caption, LV_SYMBOL_LEFT " Back");
+    lv_obj_center(caption);
+    lv_obj_add_event_cb(back, switch_screen, LV_EVENT_SHORT_CLICKED, apps);
 }

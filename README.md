@@ -14,6 +14,16 @@ AIWatch 是运行在 Orange Pi 3B 上的智能手表原型。项目使用 Ubuntu
 | 第一页 | Clock | 在同一页查看闹钟、倒计时、专注钟和秒表的状态 |
 | 第二页 | Voice | 录音后用 Vosk 离线转写中文问题，用 eSpeak NG 播报时间、星期或日期 |
 | 第二页 | Health | 查看指尖心率、估算血氧和已保存记录数，持续接触时周期性刷新 |
+| 第二页 | Stats | 查看今日目标、步行时长、七天趋势和健康历史 |
+
+### Stats
+
+从 Apps 第二页进入，左右滑动切换页面。点左上角的 Back 回到 Apps。
+
+- **Today** 的进度环显示今日步数。轻点进度环或 Goal，滑动滚轮选择每日目标，点 Save 保存。范围为 500 至 30000 步，间隔 500 步，初始为 8000 步。达标后进度环变绿，仍继续计步。达标提示每天最多一次，熄屏时留到当天本次运行的下一次亮屏，闹钟和专注提示优先。
+- **Active** 显示估算步行时长。第三个有效步峰确认起步时补记前两段时间，此后累加相邻有效步峰的间隔。超过 1.2 秒未出现有效步峰或采样中断后重新确认。离开页面和熄屏时仍累计，清零 Session 不影响当日统计。
+- **7 days** 显示含今天在内的七个本地日期。点柱子查看对应日期、步数、目标和活动分钟数。绿色表示达标，今天的星期文字高亮。零步日参与平均，无记录的日期显示 No record 并排除在均值外。仅有 P3 步数的历史日期用双横线标明缺少目标和时长。
+- **History** 每页显示四次测量，向上滑动或点下箭头查看更早的记录。日期格式为年-月-日的两位数字，时间为本地时分。缺测值显示双横线，未校时时间显示 Pending。Est. SpO2 沿用未标定的估算值。
 
 ### Clock
 
@@ -65,7 +75,8 @@ AIwatch/
     │   ├── heart_rate/       # 指尖接触判断、脉搏峰检测和 BPM 估算
     │   ├── motion/           # 姿态、计步、抬腕和晃动判断
     │   ├── qa/               # 本地时间、星期和日期问答
-    │   ├── storage/          # SQLite 建表、设置、每日步数与 Health 记录
+    │   ├── statistics/       # 目标校验和七天汇总
+    │   ├── storage/          # SQLite 建表、设置、活动统计与 Health 历史
     │   ├── stopwatch/        # 秒表和分段计时
     │   ├── time/             # Linux 本地时间读取
     │   ├── timer/            # 可设定时长的倒计时服务
@@ -121,7 +132,7 @@ cmake --build build/cmake-debug --target storage_test --parallel 2 &&
 ./build/cmake-debug/storage_test
 ```
 
-预期最后一行为 `[PASS] Storage: settings, steps, midnight, clock sync, Health, restart`。
+预期看到 `[PASS] Stats: backup, goals, active time, week, history` 和 `[PASS] Storage: settings, steps, midnight, clock sync, Health, restart`。测试会故意持有一次写锁，期间可能出现一次 database is locked，随后应重试成功。
 
 ### 前台运行
 
@@ -137,6 +148,7 @@ sudo env AIWATCH_ASR_MODEL_DIR=/opt/aiwatch/models/vosk-model-small-cn-0.22 \
 - **Clock** 将熄屏时间设为 15 秒，把闹钟设在约 2 分钟后，启动秒表后离开页面，等屏幕熄灭。到点应亮屏提醒。停止闹钟后回到秒表，确认计时连续。
 - **Voice** 开始录音，说一句「现在几点了」，点 `Finish` 后检查中文转写和播报。Settings 显示 `No audio` 或闹钟提示 `Audio unavailable` 时，用 `cat /proc/asound/cards` 检查 USB 声卡。当前音量设备为 `hw:Device`，播放设备为 `plughw:CARD=Device,DEV=0`。
 
+- **P4 统计验收** 比较 Stats 与 Motion 的今日步数。改目标、退出重进，再检查重启恢复。熄屏步行十分钟，记录 Active 增量，首轮目标误差在一分钟内。静置十分钟后检查误累加。进入 7 days 逐日核对。Health 完成五次独立有效测量后，在 History 翻页，核对同一次接触不会重复新增。
 - **P3 恢复验收** 修改四项设置并行走一段距离，记录 `Today`。点 `Reset session` 后只有 `Session` 归零。进入 Health，保持接触等两次刷新，`Saved` 应只加一。移指保留 `Last` 时不增加，再次接触并得到有效值后再加一。
 - 按 `Ctrl+C` 正常退出，重新运行同一前台程序。校时后核对设置、当天步数和 `Saved`，本次步数从零开始。正式安装后再重启设备复核同样的项目。
 
@@ -198,7 +210,7 @@ git status --short --branch
 
 重启设备后再次执行 `./scripts/check_version.sh`，确认输出 `[PASS]`，再在 Info 核对 Git 版本和构建时间。本机没有 RTC 备用电池，验证闹钟和日期前用 `timedatectl` 检查系统已校时、时区为 `Asia/Shanghai`。
 
-## P3 本地数据
+## 本地数据
 
 数据库默认位于 `/var/lib/aiwatch/aiwatch.db`，与源码、构建目录和升级脚本备份的程序文件分开。当前服务和前台程序均以 root 运行，首次启动创建权限为 `0700` 的专用目录。可将 `AIWATCH_DB_PATH` 指向已有私有目录中的绝对文件路径以隔离测试。数据库包含个人数据，请单独备份并限制访问。P3 只在本机保存，不连接网站或上传数据。
 
@@ -213,9 +225,17 @@ git status --short --branch
 
 `src/app/data_manager.c` 用单独线程批量提交。步数一般每 15 秒保存一次，设置变化、首次有效接触、有效血氧刷新、跨日和正常退出会提前提交。突然断电可能丢失尚未提交的增量。数据库打开失败时保留原文件，界面仍可使用，Health 显示 `Storage offline`。运行中写入失败会重试，退出时最多额外重试两次。长时间不可写且队列已满时会记录错误，后续数据可能丢失。
 
-## 下一阶段计划（P4）
+### P4 兼容与备份
 
-展示步数目标、活动时长、最近 7 天趋势和 Health 历史明细。
+P4 首次打开已有 P3 数据库时先使用 SQLite 备份接口，在同一目录生成私有的 `aiwatch.db.pre-stats-XXXXXX` 文件，后六位随机。备份通过 quick_check 后，才在事务中创建统计扩展表。新建空库无需备份。备份失败时不扩展原库，界面提示 Storage offline。
+
+| 扩展表 | 记录规则 |
+| --- | --- |
+| `stats_settings` | 当前默认目标和扩展结构版本 |
+| `stats_day` | 按本地日期保存当日目标、有效步行毫秒和达标提示标记 |
+| `stats_pending` | 未校时时按启动标识和开机秒数暂存有效步行毫秒 |
+
+保留原四张表和 `user_version=1`，方便切回已安装的 P3 程序。P3 运行期间只记录旧版支持的数据。旧步数无法还原历史步行时长，Active 从 P4 开始采集。修改目标影响当天和后续日期，已经保存的往日目标保持不变。校时后仅将同一启动周期的暂存数据按本地日期补记。
 
 ## 如何新增功能
 

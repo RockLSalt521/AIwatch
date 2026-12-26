@@ -21,6 +21,7 @@
 #include "ui/screens/info_screen.h"
 #include "ui/screens/motion_screen.h"
 #include "ui/screens/settings_screen.h"
+#include "ui/screens/stats_screen.h"
 #include "ui/screens/stopwatch_screen.h"
 #include "ui/screens/timer_screen.h"
 #include "ui/screens/voice_screen.h"
@@ -259,6 +260,7 @@ static int run_ui(int lcd_fd)
     settings.volume_percent = prefs.volume_percent;
     settings.storage = storage;
     motion.storage = storage;
+    struct stats_screen_view stats = { .storage = storage };
     uint32_t audio_polled_at = lv_tick_get();
 
     struct alarm_manager alarm_manager = {0};
@@ -338,6 +340,7 @@ static int run_ui(int lcd_fd)
                                                       &blood_oxygen_status_label,
                                                       &health_motion_hint, &health_history);
         motion_screen = motion_screen_create(&motion_view, reset_motion_steps, &motion);
+        lv_obj_t *stats_screen = stats_screen_create(&stats, lv_display_get_layer_top(display));
         /* 闹钟提示层最后创建，响铃时覆盖其他提醒。 */
         focus_notice_create(&completion_notice, lv_display_get_layer_top(display));
         lv_obj_t *alarm_screen = alarm_manager_create(&alarm_manager, display, usb_audio_device);
@@ -345,7 +348,7 @@ static int run_ui(int lcd_fd)
         lv_obj_t *clock_screen = clock_screen_create(&clock_view, alarm_screen, timer_screen,
                                                      focus_screen, stopwatch_screen);
         apps_screen_connect(screen, info_screen, settings_screen, clock_screen,
-                            voice_screen, heart_rate_screen, motion_screen);
+                            voice_screen, heart_rate_screen, motion_screen, stats_screen);
 
         face_screen_connect(screen, &face_playback);
     }
@@ -543,6 +546,10 @@ static int run_ui(int lcd_fd)
         bool show_clock = touch_available && idle.backlight_on && !alarm_ringing;
         clock_screen_update(&clock_view, show_clock && active == clock_view.screen);
         stopwatch_screen_update(&stopwatch_view, show_clock && active == stopwatch_view.screen);
+
+        stats_screen_update(&stats, show_clock && active == stats.screen,
+                            show_clock && !completion_notice.visible && !face_playing &&
+                            !contact_active && !holding_last_reading);
 
         update_voice_session(&voice);
         lvgl_loop_step(display, &idle, touch_available);

@@ -8,11 +8,13 @@
 static struct motion_service motion;
 static uint64_t now_ms;
 static unsigned raises;
+static uint64_t active_ms;
 
 static void start(enum motion_axis axis, bool enabled)
 {
     now_ms = 0;
     raises = 0;
+    active_ms = 0;
     motion_service_init(&motion, (struct motion_wrist_config){
         .enabled = enabled, .watch_normal = axis,
     });
@@ -22,6 +24,7 @@ static void sample(const float accel[3], const float gyro[3])
 {
     now_ms += 20;
     motion_service_update(&motion, accel, gyro, now_ms);
+    active_ms += motion.active_delta_ms;
     if (motion_service_get_snapshot(&motion).wrist_raise) {
         ++raises;
     }
@@ -49,18 +52,19 @@ static void test_steps(void)
     for (unsigned i = 0; i < 8; ++i) {
         pulse(1, 25);
     }
-    assert(motion.snapshot.steps == 0 && raises == 0);
+    assert(motion.snapshot.steps == 0 && raises == 0 && active_ms == 0);
 
     /* 峰间距固定，交替改变脉冲宽度，第三峰确认后补记前两步。 */
     for (unsigned i = 1; i <= 100; ++i) {
         pulse(i % 2 ? 3 : 13, 25);
         assert(motion.snapshot.steps == (i < 3 ? 0 : i));
+        assert(active_ms == (i < 3 ? 0 : (i - 1) * 500u));
     }
     motion_service_configure_wrist(&motion, (struct motion_wrist_config){
         .enabled = false, .watch_normal = MOTION_AXIS_NEG_Z,
     });
     pulse(3, 25);
-    assert(motion.snapshot.steps == 101);
+    assert(motion.snapshot.steps == 101 && active_ms == 50000);
     motion_service_reset_steps(&motion);
     assert(motion.snapshot.steps == 0);
 
@@ -70,7 +74,7 @@ static void test_steps(void)
     pulse(3, 50);
     assert(motion.snapshot.steps == 0);
     pulse(3, 25);
-    assert(motion.snapshot.steps == 3);
+    assert(motion.snapshot.steps == 3 && active_ms == 52000);
     motion_service_invalidate(&motion);
     assert(!motion.snapshot.ready);
     hold(10, 1, 0);
@@ -79,7 +83,9 @@ static void test_steps(void)
     now_ms += 200;
     hold(10, 1, 0);
     pulse(3, 25);
-    assert(motion.snapshot.steps == 3);
+    assert(motion.snapshot.steps == 3 && active_ms == 52000);
+    hold(150, 1, 0);
+    assert(active_ms == 52000);
 }
 
 static void test_hint(void)

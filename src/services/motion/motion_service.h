@@ -57,6 +57,7 @@ struct motion_service {
     uint64_t last_step_peak_ms;
     uint64_t last_step_interval_ms;
     unsigned step_sequence;
+    uint32_t active_delta_ms;  /* 本帧已确认的步行时长 */
     bool step_pulse_active;
     enum motion_wrist_phase wrist_phase;
     uint64_t wrist_started_ms;

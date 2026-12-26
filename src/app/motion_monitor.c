@@ -45,11 +45,12 @@ static void publish_sample(struct motion_monitor *monitor,
         }
     }
     const uint32_t after = monitor->service.snapshot.steps;
+    const uint32_t active_ms = monitor->service.active_delta_ms;
     pthread_mutex_unlock(&monitor->mutex);
 
     /* 按增量记入今日步数。保留起步回补，手动清零只影响本次会话。 */
     if (after > before) {
-        data_manager_steps(monitor->storage, after - before);
+        data_manager_steps(monitor->storage, after - before, active_ms);
     }
 }
 

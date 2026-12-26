@@ -2,6 +2,7 @@
 #include "app/data_manager.h"
 #include "services/storage/storage_service.h"
 
+#include <glob.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,8 +63,8 @@ static void check_dates_and_health(const char *path)
 
     /* 未校时的同一开机周期横跨午夜，重新打开后再校时。 */
     const struct storage_event early[] = {
-        { .kind = STORE_STEPS, .uptime = 5, .steps = 2 },
-        { .kind = STORE_STEPS, .uptime = 14, .steps = 6 },
+        { .kind = STORE_STEPS, .uptime = 5, .steps = 2, .active_ms = 850 },
+        { .kind = STORE_STEPS, .uptime = 14, .steps = 6, .active_ms = 3120 },
         { .kind = STORE_HEALTH, .uptime = 15, .health = { 2, 80, 0 } },
     };
     CHECK(storage_flush(db, &clock, early, 3, false, 0, &snapshot));
@@ -78,6 +79,9 @@ static void check_dates_and_health(const char *path)
     strcpy(clock.boot_id, "boot-a");
     CHECK(storage_flush(db, &clock, NULL, 0, true, midnight, &snapshot));
     CHECK(snapshot.today == 9 && scalar(db, "SELECT count(*) FROM pending_steps") == 0);
+    CHECK(snapshot.week[STATS_TODAY].active_ms == 3120);
+    CHECK(snapshot.week[STATS_TODAY - 1].active_ms == 850);
+    CHECK(scalar(db, "SELECT count(*) FROM stats_pending") == 0);
     CHECK(scalar(db, "SELECT measured_at FROM health_records WHERE bpm=80") == midnight + 5);
     CHECK(storage_flush(db, &clock, NULL, 0, true, midnight - 1, &snapshot));
     CHECK(snapshot.today == 14 && scalar(db, "SELECT sum(steps) FROM daily_activity") == 23);
@@ -106,8 +110,11 @@ static void check_restart(const char *path)
     prefs.wrist.watch_normal = MOTION_AXIS_NEG_X;
     prefs.volume_percent = 0;
     data_manager_settings(data, prefs);
-    data_manager_steps(data, 3);
-    data_manager_steps(data, 4);
+    CHECK(!data_manager_goal(data, 501));
+    CHECK(data_manager_goal(data, 5500));
+    data_manager_steps(data, 3, 1090);
+    data_manager_steps(data, 4, 2040);
+    CHECK(data_manager_read(data).week[STATS_TODAY].goal == 5500);
     data_manager_health(data, 1, 0, 0);
     data_manager_health(data, 1, 76, 0);
     data_manager_health(data, 1, 0, 98);
@@ -119,14 +126,91 @@ static void check_restart(const char *path)
     CHECK(!prefs.wrist.enabled && prefs.wrist.watch_normal == MOTION_AXIS_NEG_X);
     CHECK(data_manager_read(data).records == 3);
     data_manager_health(data, 1, 68, 0);
-    data_manager_steps(data, 2);
+    CHECK(data_manager_read(data).week[STATS_TODAY].goal == 5500);
+    data_manager_steps(data, 2, 930);
     data_manager_stop(data);
 
     sqlite3 *db = storage_open(path, &prefs);
     CHECK(db && scalar(db, "SELECT count(*) FROM health_records") == 4);
     CHECK(scalar(db, "SELECT spo2 FROM health_records WHERE bpm=76") == 98);
     CHECK(scalar(db, "SELECT sum(steps) FROM daily_activity") == 44);
+    CHECK(scalar(db, "SELECT sum(active_ms) FROM stats_day") == 850 + 3120 + 1090 + 2040 + 930);
     storage_close(db);
+}
+
+static void check_statistics(void)
+{
+    struct watch_preferences prefs;
+    sqlite3 *db = storage_open(":memory:", &prefs);
+    CHECK(db && statistics_valid_goal(500) && statistics_valid_goal(30000));
+    CHECK(!statistics_valid_goal(0) && !statistics_valid_goal(30500));
+    struct tm date = { .tm_year = 126, .tm_mon = 0, .tm_mday = 1, .tm_isdst = -1 };
+    const time_t now = mktime(&date);
+    struct storage_clock clock = { .boot_id = "stats", .session = "stats" };
+    struct storage_snapshot saved;
+    CHECK(storage_flush(db, &clock, NULL, 0, false, now - 1, &saved));
+    CHECK(saved.today == 0 && saved.week[STATS_TODAY].goal == GOAL_DEFAULT);
+    const struct storage_event batch[] = {
+        { .kind = STORE_GOAL, .timestamp = now, .goal = 500 },
+        { .kind = STORE_STEPS, .timestamp = now, .steps = 501, .active_ms = 254000 },
+    };
+    CHECK(storage_flush(db, &clock, batch, 2, false, now, &saved));
+    CHECK(saved.notify_goal && saved.today == 501);
+    CHECK(strcmp(saved.week[0].date, "2025-12-26") == 0 && saved.week[0].steps == -1);
+    CHECK(saved.week[5].goal == GOAL_DEFAULT && saved.week[5].steps == 0);
+    CHECK(saved.week[6].goal == 500 && saved.week[6].active_ms == 254000);
+    struct stats_summary sum = statistics_summarize(saved.week);
+    CHECK(sum.days == 2 && sum.total == 501 && sum.average == 251 && sum.peak == 501);
+    CHECK(storage_flush(db, &clock, batch, 1, false, now + 10, &saved));
+    CHECK(!saved.notify_goal);
+    CHECK(storage_flush(db, &clock, NULL, 0, false, now + 86400, &saved));
+    CHECK(saved.today == 0 && saved.week[6].goal == 500 && !saved.notify_goal);
+
+    struct storage_event samples[5];
+    for (unsigned i = 0; i < 5; ++i) {
+        samples[i] = (struct storage_event){
+            .kind = STORE_HEALTH, .timestamp = now, .health = { i + 1, 70 + i, 0 },
+        };
+    }
+    CHECK(storage_flush(db, &clock, samples, 5, false, now, &saved));
+    struct health_page page;
+    CHECK(storage_history(db, 0, &page) && page.count == 4 && page.more);
+    CHECK(page.rows[0].bpm == 74 && page.rows[0].spo2 == 0);
+    CHECK(storage_history(db, 1, &page) && page.count == 1 && !page.more);
+    CHECK(page.rows[0].bpm == 70 && !storage_history(db, -1, &page));
+    storage_close(db);
+}
+
+/* 在私有测试目录内复原 P3 表结构，验证首次备份和旧版无列名写入。 */
+static void check_upgrade(const char *path)
+{
+    struct watch_preferences prefs;
+    sqlite3 *db = storage_open(path, &prefs);
+    CHECK(db);
+    CHECK(sqlite3_exec(db, "DROP TABLE stats_day; DROP TABLE stats_pending;"
+                       " DROP TABLE stats_settings;", NULL, NULL, NULL) == SQLITE_OK);
+    storage_close(db);
+    db = storage_open(path, &prefs);
+    CHECK(db && prefs.timeout_seconds == 60 && scalar(db, "PRAGMA user_version") == 1);
+    CHECK(scalar(db, "SELECT count(*) FROM health_records") == 4);
+    CHECK(scalar(db, "SELECT sum(steps) FROM daily_activity") == 44);
+    CHECK(sqlite3_exec(db, "INSERT INTO daily_activity VALUES('2001-01-01',6,1);"
+                       "INSERT INTO pending_steps VALUES('legacy',3,4);",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    storage_close(db);
+    db = storage_open(path, &prefs);
+    CHECK(db && scalar(db, "SELECT sum(steps) FROM daily_activity") == 50);
+    storage_close(db);
+    char pattern[192];
+    snprintf(pattern, sizeof pattern, "%s.pre-stats-*", path);
+    glob_t files = {0};
+    CHECK(glob(pattern, 0, NULL, &files) == 0 && files.gl_pathc == 1);
+    CHECK(sqlite3_open_v2(files.gl_pathv[0], &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK);
+    CHECK(scalar(db, "SELECT sum(steps) FROM daily_activity") == 44);
+    CHECK(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='stats_day'") == 0);
+    storage_close(db);
+    CHECK(unlink(files.gl_pathv[0]) == 0);
+    globfree(&files);
 }
 
 int main(void)
@@ -139,6 +223,9 @@ int main(void)
     tzset();
     check_dates_and_health(path);
     check_restart(path);
+    check_statistics();
+    check_upgrade(path);
+    puts("[PASS] Stats: backup, goals, active time, week, history");
     CHECK(unlink(path) == 0);
     CHECK(rmdir(dir) == 0);
     puts("[PASS] Storage: settings, steps, midnight, clock sync, Health, restart");

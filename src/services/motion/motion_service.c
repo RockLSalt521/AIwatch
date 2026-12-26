@@ -71,10 +71,13 @@ static void accept_peak(struct motion_service *service, uint64_t peak_ms)
         const uint64_t shorter = interval < previous ? interval : previous;
         if (longer * 100 <= shorter * STEP_INTERVAL_RATIO_PERCENT) {
             service->step_sequence = STEP_CONFIRMATION_COUNT;
+            /* 起步确认后回补两个有效间隔，不计静止或采样中断的时间。 */
             add_steps(service, STEP_CONFIRMATION_COUNT);
+            service->active_delta_ms = (uint32_t)(previous + interval);
         }
     } else {
         add_steps(service, 1);
+        service->active_delta_ms = (uint32_t)interval;
     }
     service->last_step_interval_ms = interval;
 }
@@ -276,6 +279,7 @@ void motion_service_invalidate(struct motion_service *service)
 void motion_service_update(struct motion_service *service, const float accel_g[3],
                            const float gyro_dps[3], uint64_t now_ms)
 {
+    service->active_delta_ms = 0;
     service->snapshot.wrist_raise = false;
     for (size_t axis = 0; axis < 3; ++axis) {
         if (!isfinite(accel_g[axis]) || !isfinite(gyro_dps[axis])) {

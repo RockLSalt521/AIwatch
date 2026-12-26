@@ -22,6 +22,9 @@ struct data_manager {
     pthread_cond_t changed;
     struct storage_clock clock;
     struct storage_snapshot saved;
+    struct health_page history;
+    int64_t history_request;
+    int64_t history_retry;
     struct storage_event pending[MAX_EVENTS];
     size_t count;
     size_t writing;
@@ -94,14 +97,35 @@ static const char *database_path(void)
     return STORAGE_DIR "/aiwatch.db";
 }
 
-static void enqueue(struct data_manager *data, struct storage_event event)
+static bool enqueue(struct data_manager *data, struct storage_event event)
 {
     if (!data) {
-        return;
+        return false;
     }
     pthread_mutex_lock(&data->mutex);
     event.uptime = uptime_seconds();
     event.timestamp = data->clock.boot_epoch ? time(NULL) : 0;
+    if (event.kind == STORE_GOAL && (!event.timestamp || data->failed || data->overflow)) {
+        pthread_mutex_unlock(&data->mutex);
+        return false;
+    }
+
+    /* 达标时提前提交，正常步行仍按原来的批量周期写盘。 */
+    if (event.kind == STORE_STEPS && data->saved.today >= 0 &&
+        local_day(event.timestamp) == data->day) {
+        int64_t total = data->saved.today;
+        unsigned goal = data->saved.week[STATS_TODAY].goal;
+        for (size_t i = 0; i < data->count; ++i) {
+            const struct storage_event *queued = &data->pending[i];
+            if (queued->kind == STORE_STEPS && local_day(queued->timestamp) == data->day) {
+                total += queued->steps;
+            }
+        }
+        if (total < goal && total + event.steps >= goal) {
+            data->urgent = true;
+            pthread_cond_signal(&data->changed);
+        }
+    }
 
     /* 写入中的前缀不可修改。合并相同日期的步数和重复设置，保留跨日边界。 */
     for (size_t i = data->count; i > data->writing; --i) {
@@ -115,14 +139,17 @@ static void enqueue(struct data_manager *data, struct storage_event event)
             if (same_day || (!event.timestamp && !old->timestamp &&
                              event.uptime == old->uptime)) {
                 old->steps += event.steps;
+                old->active_ms += event.active_ms;
                 old->timestamp = event.timestamp;
                 pthread_mutex_unlock(&data->mutex);
-                return;
+                return true;
             }
-        } else if (event.kind == STORE_SETTINGS) {
+        } else if (event.kind == STORE_SETTINGS ||
+                   (event.kind == STORE_GOAL &&
+                    local_day(event.timestamp) == local_day(old->timestamp))) {
             *old = event;
             pthread_mutex_unlock(&data->mutex);
-            return;
+            return true;
         }
         break;
     }
@@ -132,10 +159,10 @@ static void enqueue(struct data_manager *data, struct storage_event event)
         }
         data->overflow = true;
         pthread_mutex_unlock(&data->mutex);
-        return;
+        return false;
     }
     data->pending[data->count++] = event;
-    bool urgent = event.kind == STORE_SETTINGS;
+    bool urgent = event.kind == STORE_SETTINGS || event.kind == STORE_GOAL;
     if (event.kind == STORE_HEALTH) {
         urgent = event.health.contact != data->last_contact || event.health.spo2 != 0;
         data->last_contact = event.health.contact;
@@ -145,13 +172,54 @@ static void enqueue(struct data_manager *data, struct storage_event event)
         pthread_cond_signal(&data->changed);
     }
     pthread_mutex_unlock(&data->mutex);
+    return true;
 }
 
-void data_manager_steps(struct data_manager *data, uint32_t steps)
+void data_manager_steps(struct data_manager *data, uint32_t steps, uint32_t active_ms)
 {
     if (steps) {
-        enqueue(data, (struct storage_event){ .kind = STORE_STEPS, .steps = steps });
+        enqueue(data, (struct storage_event){
+            .kind = STORE_STEPS, .steps = steps, .active_ms = active_ms,
+        });
     }
+}
+
+bool data_manager_goal(struct data_manager *data, unsigned goal)
+{
+    return statistics_valid_goal(goal) &&
+           enqueue(data, (struct storage_event){ .kind = STORE_GOAL, .goal = goal });
+}
+
+bool data_manager_take_goal(struct data_manager *data)
+{
+    if (!data) {
+        return false;
+    }
+    pthread_mutex_lock(&data->mutex);
+    bool show = data->saved.notify_goal && data->day == local_day(time(NULL));
+    if (show) {
+        data->saved.notify_goal = false;
+    }
+    pthread_mutex_unlock(&data->mutex);
+    return show;
+}
+
+bool data_manager_history(struct data_manager *data, int64_t page, struct health_page *out)
+{
+    if (!data || page < 0) {
+        return false;
+    }
+    pthread_mutex_lock(&data->mutex);
+    bool ready = page == data->history.index &&
+                 (!data->history.unavailable || uptime_seconds() < data->history_retry);
+    if (ready) {
+        *out = data->history;
+    } else if (data->history_request != page) {
+        data->history_request = page;
+        pthread_cond_signal(&data->changed);
+    }
+    pthread_mutex_unlock(&data->mutex);
+    return ready;
 }
 
 void data_manager_settings(struct data_manager *data, struct watch_preferences prefs)
@@ -179,8 +247,16 @@ struct storage_snapshot data_manager_read(struct data_manager *data)
             /* 今日显示包含尚未提交的增量。已保存条数只取事务提交后的值。 */
             for (size_t i = 0; result.today >= 0 && i < data->count; ++i) {
                 const struct storage_event *event = &data->pending[i];
-                if (event->kind == STORE_STEPS && local_day(event->timestamp) == data->day) {
+                if (local_day(event->timestamp) != data->day) {
+                    continue;
+                }
+                struct stats_day *today = &result.week[STATS_TODAY];
+                if (event->kind == STORE_STEPS) {
                     result.today += event->steps;
+                    today->steps = result.today;
+                    today->active_ms += event->active_ms;
+                } else if (event->kind == STORE_GOAL) {
+                    today->goal = event->goal;
                 }
             }
         }
@@ -208,6 +284,24 @@ static void *write_data(void *context)
         const bool stopping = data->stopping;
         bool due = data->urgent || reconcile || day != data->day ||
                    (data->count && uptime >= next_flush);
+        /* 健康历史按需读取一页，不持锁访问 SQLite，也不因翻页触发写盘。 */
+        if (!stopping && !due && data->history_request >= 0) {
+            const int64_t page = data->history_request;
+            pthread_mutex_unlock(&data->mutex);
+            struct health_page result;
+            bool loaded = storage_history(data->db, page, &result);
+            pthread_mutex_lock(&data->mutex);
+            if (data->history_request == page) {
+                data->history_request = -1;
+                if (loaded) {
+                    data->history = result;
+                } else {
+                    data->history = (struct health_page){ .index = page, .unavailable = true };
+                    data->history_retry = uptime + 3;
+                }
+            }
+            continue;
+        }
         if (!stopping && (!due || uptime < retry)) {
             struct timespec wake;
             clock_gettime(CLOCK_MONOTONIC, &wake);
@@ -232,6 +326,18 @@ static void *write_data(void *context)
         }
         pthread_mutex_lock(&data->mutex);
         if (ok) {
+            bool invalidate = reconcile;
+            for (size_t i = 0; i < n; ++i) {
+                invalidate |= data->pending[i].kind == STORE_HEALTH;
+            }
+            if (invalidate) {
+                data->history.index = -1;
+            }
+            /* 熄屏时保留当天的达标提示，等待下一次亮屏。 */
+            if (day == data->day && data->saved.notify_goal &&
+                snapshot.today >= snapshot.week[STATS_TODAY].goal) {
+                snapshot.notify_goal = true;
+            }
             data->count -= n;
             memmove(data->pending, data->pending + n, data->count * sizeof *data->pending);
             data->saved = snapshot;
@@ -261,6 +367,8 @@ struct data_manager *data_manager_start(struct watch_preferences *prefs)
     if (!data || !path || !init_identity(&data->clock)) {
         goto fail;
     }
+    data->history_request = -1;
+    data->history.index = -1;
     data->db = storage_open(path, prefs);
     if (!data->db) {
         goto fail;
