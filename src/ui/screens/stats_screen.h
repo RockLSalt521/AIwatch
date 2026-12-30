@@ -15,7 +15,7 @@ struct stats_screen_view {
     lv_obj_t *spo2[HISTORY_PAGE_SIZE], *prev, *next, *page_number, *empty;
     lv_obj_t *notice;
     uint32_t last_poll, notice_at, last_notice_poll;
-    int page, selection;
+    int page, selection, shown_selection;
     int64_t history_index;
     bool more, dirty, notice_visible;
     struct storage_snapshot shown;

@@ -9,6 +9,8 @@ struct screen_idle;
 struct touch_port {
     int fd;
     struct screen_idle *idle;
+    lv_obj_t *apps, *stats;
+    bool fast;
 };
 
 /* port 和 idle 都需要存活到 LVGL 输入设备销毁。 */

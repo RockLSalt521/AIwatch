@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "stats_screen.h"
+#include "ui/components/pager.h"
 #include "ui/components/clock_controls.h"
 
 #include <inttypes.h>
@@ -345,14 +346,10 @@ lv_obj_t *stats_screen_create(struct stats_screen_view *v, lv_obj_t *top)
     v->title = clock_label(v->screen, "Today", &lv_font_montserrat_20, WHITE, 21, 15);
     v->selection = STATS_TODAY;
     v->loaded.index = -1;
+    v->shown_selection = -1;
     v->pager = box(v->screen, WIDTH, HEIGHT, 0, 48);
-    lv_obj_set_scrollable(v->pager, true);
     lv_obj_set_clickable(v->pager, true);
-    lv_obj_set_scroll_dir(v->pager, LV_DIR_HOR);
-    lv_obj_set_scrollbar_mode(v->pager, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_scroll_snap_x(v->pager, LV_SCROLL_SNAP_START);
-    lv_obj_set_scroll_one(v->pager, true);
-    lv_obj_set_scroll_elastic(v->pager, false);
+    pager_configure(v->pager);
 
     /* 固定三页的宽度，未校时或存储离线时只隐藏内容，仍可滑向历史。 */
     lv_obj_t *body[3];
@@ -417,10 +414,15 @@ void stats_screen_update(struct stats_screen_view *v, bool visible, bool allow_n
         lv_label_set_text(v->message, offline ? "Storage offline" :
                           saved.today < 0 && v->page != HISTORY ? "Waiting for time" : "");
     }
-    if (saved.today >= 0 &&
-        (refresh || memcmp(saved.week, v->shown.week, sizeof saved.week) != 0)) {
-        render_today(v, &saved.week[STATS_TODAY]);
-        render_week(v, saved.week);
+    /* 翻页需要更新标题和历史状态，不必把没变化的圆环和七根柱子重新绘制。 */
+    if (saved.today >= 0) {
+        bool changed = v->shown_selection < 0 || v->shown.today < 0 ||
+                       memcmp(saved.week, v->shown.week, sizeof saved.week) != 0;
+        if (changed) render_today(v, &saved.week[STATS_TODAY]);
+        if (changed || v->selection != v->shown_selection) {
+            render_week(v, saved.week);
+            v->shown_selection = v->selection;
+        }
     }
     if (v->page == HISTORY && !offline) {
         struct health_page page;

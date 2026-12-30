@@ -1,11 +1,12 @@
 #include "touch_port.h"
+#include "display_profile.h"
 #include "screen_idle.h"
 #include "drivers/touch/touch_i2c.h"
 #include "lcd.h"
 
 #include <stdio.h>
 
-static void read_touch(lv_indev_t *input, lv_indev_data_t *data)
+static void read_sample(lv_indev_t *input, lv_indev_data_t *data)
 {
     struct touch_port *port = lv_indev_get_user_data(input);
     lv_display_t *display = lv_indev_get_display(input);
@@ -41,10 +42,29 @@ static void read_touch(lv_indev_t *input, lv_indev_data_t *data)
     data->state = LV_INDEV_STATE_PRESSED;
 }
 
+static void read_touch(lv_indev_t *input, lv_indev_data_t *data)
+{
+    read_sample(input, data);
+    bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+#ifdef AIWATCH_PROFILE
+    profile_touch(pressed);
+#endif
+    /* 仅在两个翻页界面按住时加快采样。松开、丢点或读失败恢复默认周期。 */
+    struct touch_port *port = lv_indev_get_user_data(input);
+    lv_obj_t *screen = lv_display_get_screen_active(lv_indev_get_display(input));
+    bool dragging = pressed && (screen == port->apps || screen == port->stats);
+    if (port->fast != dragging) {
+        port->fast = dragging;
+        lv_timer_set_period(lv_indev_get_read_timer(input), dragging ? 20 : LV_DEF_REFR_PERIOD);
+    }
+}
+
 bool touch_port_start(struct touch_port *port, lv_display_t *display,
                       struct screen_idle *idle)
 {
     port->idle = idle;
+    port->apps = port->stats = NULL;
+    port->fast = false;
     port->fd = touch_i2c_open();
     if (port->fd < 0) {
         perror("Touch initialization");

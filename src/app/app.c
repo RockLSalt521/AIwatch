@@ -4,6 +4,7 @@
 #include "alarm_manager.h"
 #include "data_manager.h"
 #include "display_port.h"
+#include "display_profile.h"
 #include "lvgl_loop.h"
 #include "motion_monitor.h"
 #include "screen_idle.h"
@@ -350,8 +351,13 @@ static int run_ui(int lcd_fd)
         lv_obj_t *stopwatch_screen = stopwatch_screen_create(&stopwatch_view);
         lv_obj_t *clock_screen = clock_screen_create(&clock_view, alarm_screen, timer_screen,
                                                      focus_screen, stopwatch_screen);
-        apps_screen_connect(screen, info_screen, settings_screen, clock_screen,
-                            voice_screen, heart_rate_screen, motion_screen, stats_screen);
+        lv_obj_t *apps_pager = apps_screen_connect(screen, info_screen, settings_screen,
+            clock_screen, voice_screen, heart_rate_screen, motion_screen, stats_screen);
+        touch.apps = lv_obj_get_screen(apps_pager);
+        touch.stats = stats.screen;
+#ifdef AIWATCH_PROFILE
+        profile_attach(screen, apps_pager, stats.pager);
+#endif
 
         face_screen_connect(screen, &face_playback);
     }
@@ -619,6 +625,9 @@ int main(int argc, char *argv[])
 
     /* 界面释放 LVGL 和触摸资源后，应用入口再关闭 LCD。 */
     int result = run_ui(lcd_fd);
+#ifdef AIWATCH_PROFILE
+    profile_finish();
+#endif
     close(lcd_fd);
     return result;
 }

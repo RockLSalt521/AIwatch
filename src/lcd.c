@@ -41,11 +41,36 @@ static int spi_configure(int fd, unsigned long request, void *value)
     return result;
 }
 
+#ifdef AIWATCH_PROFILE
+static unsigned writes;
+static uint64_t spi_us;
+
+void lcd_profile_reset(void) { writes = 0; spi_us = 0; }
+unsigned lcd_profile_writes(void) { return writes; }
+uint64_t lcd_profile_us(void) { return spi_us; }
+
+static uint64_t now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + ts.tv_nsec / 1000u;
+}
+#endif
+
 static int spi_write(int fd, const uint8_t *data, size_t size)
 {
     ssize_t written;
     do {
+#ifdef AIWATCH_PROFILE
+        ++writes;
+        uint64_t start = now_us();
+#endif
         written = write(fd, data, size);
+#ifdef AIWATCH_PROFILE
+        int saved = errno;
+        spi_us += now_us() - start;
+        errno = saved;
+#endif
     } while (written == -1 && errno == EINTR);
 
     if (written == -1) {

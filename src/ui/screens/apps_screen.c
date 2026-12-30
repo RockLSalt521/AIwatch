@@ -1,4 +1,5 @@
 #include "apps_screen.h"
+#include "ui/components/pager.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -120,10 +121,10 @@ static void add_app_button(lv_obj_t *parent, const char *glyph,
     lv_obj_align(caption, LV_ALIGN_CENTER, 0, 18);
 }
 
-void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
-                         lv_obj_t *settings, lv_obj_t *clock_page,
-                         lv_obj_t *voice, lv_obj_t *heart_rate, lv_obj_t *motion,
-                         lv_obj_t *stats)
+lv_obj_t *apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
+                              lv_obj_t *settings, lv_obj_t *clock_page,
+                              lv_obj_t *voice, lv_obj_t *heart_rate, lv_obj_t *motion,
+                              lv_obj_t *stats)
 {
     lv_obj_t *apps = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(apps, lv_color_hex(0x111822), 0);
@@ -142,11 +143,7 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     lv_obj_remove_style_all(pager);
     lv_obj_set_size(pager, width, APPS_PAGE_HEIGHT);
     lv_obj_align(pager, LV_ALIGN_TOP_MID, 0, 48);
-    lv_obj_set_scroll_dir(pager, LV_DIR_HOR);
-    lv_obj_set_scrollbar_mode(pager, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_scroll_snap_x(pager, LV_SCROLL_SNAP_START);
-    lv_obj_set_scroll_one(pager, true);
-    lv_obj_set_scroll_elastic(pager, false);
+    pager_configure(pager);
 
     lv_obj_t *first_page = create_apps_page(pager, width, 0);
     lv_obj_t *second_page = create_apps_page(pager, width, width);
@@ -190,4 +187,5 @@ void apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     lv_label_set_text(caption, LV_SYMBOL_LEFT " Back");
     lv_obj_center(caption);
     lv_obj_add_event_cb(back, switch_screen, LV_EVENT_SHORT_CLICKED, apps);
+    return pager;
 }

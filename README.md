@@ -143,6 +143,48 @@ python3 scripts/p5_guide.py
 
 结果位于 `build/p5/`。场景由操作者确认，程序每秒读取进程和系统计数，P95 使用最近秩。observer_cpu_pct 仅计采样循环自身的 CPU 时间。主线程主动上下文切换次数不能直接换算成唤醒次数、帧率或功耗。单次短测用于定位候选问题，评估优化效果时每个场景建议重复三轮。前台调试可对单场景指定 `--pid`，不要并行启动多个硬件实例。
 
+### P5.2 翻页与显示验证
+
+屏幕仍使用 RGB565，SPI 请求频率仍为 32 MHz。分区缓冲为 64 行，另用一屏内存保存已成功发送的像素，比 32 行方案多占约 147 KiB 静态内存。首次整屏写入后，后续刷新跳过相同内容，邻近的变化合并成窗口。仅在 Apps、Stats 接受按压时把触摸读取周期改为 20 ms，松手或读失败后恢复 LVGL 默认周期。两个入口的横向分页均使用中心吸附，松手动画为 160 ms。实际采样周期仍受同步写屏影响。
+
+下列检查不占用硬件。回放使用真实 LVGL 和模拟时钟，验证快滑吸附、标签、首屏、重复刷新和每一块的像素一致性。回放帧数只用于检查刷新逻辑。
+
+```bash
+cmake --build build/cmake-debug --target display_swipe_test --parallel 2
+./build/cmake-debug/display_swipe_test
+python3 -B tests/p52_report_test.py
+```
+
+性能采样默认关闭。在独立目录开启后，正常退出时从标准输出读取数据，程序运行时不逐帧打印。测试前检查计时和闹钟，先停开机服务，用一次性数据库前台运行，按 Ctrl+C 正常退出后恢复服务。
+
+```bash
+cmake -S . -B build/profile -DCMAKE_BUILD_TYPE=Debug -DAIWATCH_PROFILE=ON \
+    -DAIWATCH_VOSK_DIR:PATH=/opt/aiwatch/vosk-0.3.45
+cmake --build build/profile --target aiwatch_ui --parallel 2
+```
+
+以下示例使用 `/run` 下独立的临时空库，重启后清除。History 数据量可能与日常环境不同。每轮保留独立日志。
+
+```bash
+(
+    set -e
+    sudo -v
+    tmp=$(sudo mktemp -d /run/aiwatch-swipe-XXXXXXXX)
+    trap 'sudo systemctl start aiwatch-ui.service' EXIT
+    sudo systemctl stop aiwatch-ui.service
+    log="build/profile/swipe-$(date +%Y%m%d-%H%M%S).log"
+    echo "$log"
+    sudo env AIWATCH_DB_PATH="$tmp/test.db" \
+        AIWATCH_ASR_MODEL_DIR=/opt/aiwatch/models/vosk-model-small-cn-0.22 \
+        ./build/profile/aiwatch_ui > "$log"
+)
+python3 -B scripts/p52_report.py build/profile/swipe-*.log
+```
+
+- 每次等页面停稳后再滑动。Apps 左右交替，Stats 按 Today、7 days、History、7 days、Today 往返，另测快速反向滑动、轻点、目标滚轮和熄屏唤醒。比较同样节奏、数据量和构建选项下的多轮结果。
+- 一次 LVGL 刷新的最后一块完成才记一帧。零传输记录只做日志校验，表盘统计排除启动首刷，未按背光状态拆分。FPS 和帧间隔 P95 只统计同次手势内相邻的位移帧，包含松手后的吸附，也包含按住不动导致的间隔。pixels 为实际提交的像素，flushes 为 LVGL 分块数，writes 含 SPI 命令、参数及数据写入。SPI 系统调用计时已包含在 LCD 耗时内。
+- press 从程序接受按下算起，move 从首次位移回调算起，均截至首个位移帧完成。nav 从释放到切换页面首次刷完，只匹配释放后 500 ms 内开始渲染的非滚动切页。三者都不含物理触点到首次读取、面板扫描和人眼感知时间。单次最多保存 4096 帧，溢出、写屏失败或日志不完整时报告会报错。
+
 ### 模拟采样测试
 
 以下命令在仓库根目录运行。测试只使用合成样本，不访问硬件，开机服务可保持运行。

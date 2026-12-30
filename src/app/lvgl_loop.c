@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "lvgl_loop.h"
+#include "display_profile.h"
 #include "screen_idle.h"
 
 #include <stdint.h>
@@ -9,7 +10,13 @@
 void lvgl_loop_step(lv_display_t *display, struct screen_idle *idle,
                     bool touch_available)
 {
+#ifdef AIWATCH_PROFILE
+    uint64_t start = profile_now_us();
+#endif
     uint32_t wait_ms = lv_timer_handler();
+#ifdef AIWATCH_PROFILE
+    profile_handler(start);
+#endif
 
     screen_idle_update(idle, display, touch_available);
 
