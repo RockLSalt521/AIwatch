@@ -185,6 +185,69 @@ python3 -B scripts/p52_report.py build/profile/swipe-*.log
 - 一次 LVGL 刷新的最后一块完成才记一帧。零传输记录只做日志校验，表盘统计排除启动首刷，未按背光状态拆分。FPS 和帧间隔 P95 只统计同次手势内相邻的位移帧，包含松手后的吸附，也包含按住不动导致的间隔。pixels 为实际提交的像素，flushes 为 LVGL 分块数，writes 含 SPI 命令、参数及数据写入。SPI 系统调用计时已包含在 LCD 耗时内。
 - press 从程序接受按下算起，move 从首次位移回调算起，均截至首个位移帧完成。nav 从释放到切换页面首次刷完，只匹配释放后 500 ms 内开始渲染的非滚动切页。三者都不含物理触点到首次读取、面板扫描和人眼感知时间。单次最多保存 4096 帧，溢出、写屏失败或日志不完整时报告会报错。
 
+### P5.3 熄屏调度与线程负载
+
+熄屏时停止表盘定时器和 LVGL 显示刷新。主循环仍约每 50 ms 处理一次输入和定时任务，运动采样线程继续按原有的 20 ms 间隔工作。Motion 的页面更新仅在可见时进行，抬腕事件仍由主线程读取。表盘亮屏静置超过 1 秒后按 LVGL 的下一次任务时间等待，最长为默认刷新周期。其他页面和交互期间仍使用原来的 1～10 ms 等待。
+
+触摸、抬腕、闹钟、专注完成和 Health 检测到接触均可请求唤醒。主循环先同步可见页面，再重绘并通过差分刷新发送变化，写屏成功后才打开背光。唤醒触摸一直屏蔽到读到零触点。触摸初始化失败时继续保持亮屏。
+
+**先执行离屏检查。** 使用独立目录 `build/p53/cmake`，不停止开机服务。测试使用虚拟时钟、模拟 LCD 和独立测试数据库，不能代替实机响应和负载测量。
+
+```bash
+cd /home/orangepi/AIwatch
+bash scripts/p53_check.sh
+```
+
+预期最后显示 `[PASS] P5.3 build and offline checks`。检查包括熄屏 90 秒无 LCD 写入、跨分钟唤醒首帧、触摸屏蔽、反复休眠、保持亮屏和显示失败保护，以及翻页、存储、计步和采样回归。
+
+**实机对照。** 先将已安装版本退回表盘，放平、熄屏、等到静止后采集基线。两个版本应保持相同的构建选项、外围设备和场景。
+
+```bash
+python3 -B scripts/p53_threads.py sleep --seconds 30 --rounds 3
+```
+
+单独试跑会重置进程内的计时和本次闹钟。仅在开机服务正常运行、没有其他前台实例时使用以下命令。临时空库的设置为默认值，重启后由系统清除。按 Ctrl+C 正常退出后恢复已安装版本。
+
+```bash
+(
+    set -e
+    cd /home/orangepi/AIwatch
+    systemctl is-active --quiet aiwatch-ui.service
+    test -x build/p53/cmake/aiwatch_ui
+    sudo -v
+    tmp=$(sudo mktemp -d /run/aiwatch-p53-XXXXXXXX)
+    trap 'sudo systemctl start aiwatch-ui.service && systemctl is-active aiwatch-ui.service' EXIT
+    sudo systemctl stop aiwatch-ui.service
+    if pgrep -x aiwatch_ui >/dev/null; then echo "还有其他 UI 实例，停止试跑"; exit 1; fi
+    sudo env AIWATCH_DB_PATH="$tmp/test.db" \
+        AIWATCH_ASR_MODEL_DIR=/opt/aiwatch/models/vosk-model-small-cn-0.22 \
+        ./build/p53/cmake/aiwatch_ui
+)
+```
+
+试跑期间在第二个 SSH 终端执行采样。熄屏样本要求退回表盘、背光已灭、保持静置。亮屏对照用 `watchface --seconds 10 --rounds 1` 并确保采样期间没有熄屏。场景由操作者标记，如误触、唤醒或进程退出则重新采集。
+
+```bash
+cd /home/orangepi/AIwatch
+python3 -B scripts/p53_threads.py sleep --pid "$(pgrep -x aiwatch_ui)" --seconds 30 --rounds 3
+```
+
+记录保存在 `build/p53/`。CPU 按单核 100% 计算，进程使用时钟滴答，线程优先使用 schedstat 运行时间。线程名 aw-motion、aw-storage、aw-health、aw-system 对应运动、存储、健康与系统状态。线程变更按每秒快照判断，只统计相邻两次都存在的同一线程。主动上下文切换次数不能直接换算成真实唤醒次数或功耗。旧版线程可能共用进程名。
+
+实机再检查首次触摸只亮屏、松手后可点击、抬腕可唤醒、跨分钟时间立即正确、Motion 熄屏步行累计、Health 接触唤醒、闹钟和专注完成提示及秒表续计。退出试跑后检查服务为 active、enabled。开发期间已安装版本与工作区可能不同。
+
+#### 单独诊断抬腕唤醒
+
+在开机服务正常运行、没有其他试跑或重要计时和闹钟时，执行 `bash scripts/p53_wrist.sh`。通过构建与离屏检查后才临时停止服务，使用独立空库和 `AIWATCH_WRIST_DEBUG=1`。按 Ctrl+C 退出，确认服务恢复为 active，终端会列出最近的阶段变化。脚本仅把 [WRIST] 行写入 `build/p53/wrist-*.log`，诊断期间不要采集性能基线。
+
+1. 在 Settings 启用 Raise to wake，根据屏幕朝上静止时的主轴设置 Screen axis。比如 Z 约为 −1 g 时选 -Z。选 15 s 后回表盘。
+2. 等 `screen=OFF`，将模块侧立静止，确认出现 `phase=ARMED`。用约半秒翻到屏幕朝上，保持一秒。单纯平移、绕屏幕法线转动或保持平放不会完成这个动作。
+3. 正常顺序为 ARMED → STARTING → TURNING → IN_VIEW → SETTLING → DETECTED，主循环再输出 REQUEST_WAKE 和 screen=ON。进入视野时已静止可直接显示 SETTLING。ON 表示程序已发出背光命令，亮屏效果以肉眼为准。ALREADY_VISIBLE 表示屏幕已亮或有其他唤醒请求，EXPIRED 表示主循环超过 300 ms 才取事件。
+
+连续两帧转速达到 38°/s 才确认转动。从第一帧起最多用 2.6 秒转到可视角度（`align` ≥ 0.65）。1.35 秒后仍未到达时，朝向相对起转时的增量需要达到 0.10。首次进入视野后，须在 1.8 秒内连续稳定 160 毫秒（`align` ≥ 0.65、角速度 ≤ 25°/s、加速度模长 0.82～1.18 g）。抖动会重新计算连续稳定时间，原时限不变。若 `align` 降至 0.50 以下或超时，需要重新放下再抬起。
+
+`align` 为滤波后重力在屏幕正面方向的归一化投影，`z` 为芯片 Z 轴加速度，`g` 为三轴加速度模长，`dps` 为去偏后合成角速度，`dt` 为与上一有效样本的间隔（毫秒）。采样中断时丢弃未完成手势，已经确认的事件保留至原截止时间且最多交付一次。关闭开关或切换安装方向会清空待处理事件。
+
 ### 模拟采样测试
 
 以下命令在仓库根目录运行。测试只使用合成样本，不访问硬件，开机服务可保持运行。

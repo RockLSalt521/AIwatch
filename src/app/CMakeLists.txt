@@ -32,10 +32,19 @@ add_executable(display_swipe_test EXCLUDE_FROM_ALL
     ../ui/components/pager.c
     ../services/statistics/statistics_service.c
 )
-set_target_properties(display_swipe_test PROPERTIES
-    C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
-    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
+add_executable(screen_idle_test EXCLUDE_FROM_ALL
+    "${PROJECT_SOURCE_DIR}/tests/screen_idle_test.c"
+    display_port.c
+    screen_idle.c
+    ../ui/screens/watchface.c
 )
-target_include_directories(display_swipe_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_compile_options(display_swipe_test PRIVATE -Wall -Wextra)
-target_link_libraries(display_swipe_test PRIVATE lvgl::lvgl m)
+
+foreach(test_target IN ITEMS display_swipe_test screen_idle_test)
+    set_target_properties(${test_target} PROPERTIES
+        C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
+    )
+    target_include_directories(${test_target} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_compile_options(${test_target} PRIVATE -Wall -Wextra)
+    target_link_libraries(${test_target} PRIVATE lvgl::lvgl m)
+endforeach()

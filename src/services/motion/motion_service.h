@@ -37,6 +37,7 @@ enum motion_wrist_phase {
     MOTION_WRIST_ARMED,
     MOTION_WRIST_STARTING,
     MOTION_WRIST_TURNING,
+    MOTION_WRIST_IN_VIEW,
     MOTION_WRIST_SETTLING
 };
 
@@ -60,14 +61,19 @@ struct motion_service {
     uint32_t active_delta_ms;  /* 本帧已确认的步行时长 */
     bool step_pulse_active;
     enum motion_wrist_phase wrist_phase;
+    float wrist_start_alignment;
     uint64_t wrist_started_ms;
     uint64_t wrist_settled_since_ms;
     uint64_t wrist_rearm_at_ms;
+    uint64_t wrist_pending_until_ms;
 };
 
 void motion_service_init(struct motion_service *service, struct motion_wrist_config wrist);
 void motion_service_configure_wrist(struct motion_service *service,
                                     struct motion_wrist_config wrist);
+float motion_service_wrist_alignment(const struct motion_service *service);
+/* 已确认的抬腕独立于最新样本，在有效期内只交付一次。 */
+bool motion_service_take_wrist_raise(struct motion_service *service, uint64_t now_ms);
 void motion_service_invalidate(struct motion_service *service);
 void motion_service_update(struct motion_service *service, const float accel_g[3],
                            const float gyro_dps[3], uint64_t now_ms);

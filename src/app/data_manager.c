@@ -267,6 +267,7 @@ struct storage_snapshot data_manager_read(struct data_manager *data)
 
 static void *write_data(void *context)
 {
+    (void)pthread_setname_np(pthread_self(), "aw-storage");
     struct data_manager *data = context;
     int64_t next_flush = uptime_seconds() + FLUSH_SECONDS;
     int64_t retry = 0;

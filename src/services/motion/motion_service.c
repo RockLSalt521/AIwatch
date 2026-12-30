@@ -16,8 +16,11 @@ enum {
     STEP_CONFIRMATION_COUNT = 3,
     STEP_INTERVAL_RATIO_PERCENT = 165,
     WRIST_AWAY_MS = 100,
-    WRIST_MAX_TURN_MS = 1350,
+    WRIST_PROGRESS_MS = 1350,
+    WRIST_MAX_TURN_MS = 2600,
+    WRIST_MAX_VIEW_MS = 1800,
     WRIST_SETTLE_MS = 160,
+    WRIST_EVENT_MS = 300,
     WRIST_COOLDOWN_MS = 1500
 };
 
@@ -112,7 +115,7 @@ static void update_steps(struct motion_service *service, float step_signal_g,
     }
 }
 
-static float watch_up_alignment(const struct motion_service *service)
+float motion_service_wrist_alignment(const struct motion_service *service)
 {
     const float *gravity = service->gravity_g;
     const float gravity_length = magnitude(gravity);
@@ -144,7 +147,7 @@ static bool detect_wrist_raise(struct motion_service *service, float turn_dps,
         return false;
     }
 
-    const float alignment = watch_up_alignment(service);
+    const float alignment = motion_service_wrist_alignment(service);
     const bool stable_g = fabsf(accel_length_g - 1.0f) <= 0.18f;
     const bool away = alignment <= 0.35f && stable_g && turn_dps <= 35.0f;
     const bool in_view = alignment >= 0.65f;
@@ -170,6 +173,7 @@ static bool detect_wrist_raise(struct motion_service *service, float turn_dps,
         if (in_view) {
             service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
         } else if (turning) {
+            service->wrist_start_alignment = alignment;
             service->wrist_started_ms = now_ms;
             service->wrist_phase = MOTION_WRIST_STARTING;
         }
@@ -177,26 +181,38 @@ static bool detect_wrist_raise(struct motion_service *service, float turn_dps,
     case MOTION_WRIST_STARTING:
         service->wrist_phase = turning ? MOTION_WRIST_TURNING : MOTION_WRIST_ARMED;
         return false;
-    case MOTION_WRIST_TURNING:
+    case MOTION_WRIST_TURNING: {
+        /* 角速度也包含绕屏幕法线的转动。仅向正面翻转的动作可以继续。 */
+        const uint64_t elapsed = now_ms - service->wrist_started_ms;
+        if (elapsed > WRIST_MAX_TURN_MS ||
+            (!in_view && elapsed >= WRIST_PROGRESS_MS &&
+             alignment < service->wrist_start_alignment + 0.10f)) {
+            service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
+            return false;
+        }
+        if (!in_view) return false;
+
+        /* 第一次转到可视角度才开始计算停稳时限，后续抖动不能延长它。 */
+        service->wrist_started_ms = now_ms;
+        service->wrist_phase = MOTION_WRIST_IN_VIEW;
+        break;
+    }
+    case MOTION_WRIST_IN_VIEW:
     case MOTION_WRIST_SETTLING:
         break;
     }
 
-    /* 转动限时内开始停稳即可，另留完整的观察时间。 */
-    const uint64_t elapsed = now_ms - service->wrist_started_ms;
-    if (service->wrist_phase == MOTION_WRIST_SETTLING && settled) {
-        if (now_ms - service->wrist_settled_since_ms >= WRIST_SETTLE_MS) {
-            service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
-            service->wrist_rearm_at_ms = now_ms + WRIST_COOLDOWN_MS;
-            return true;
-        }
-    } else if (elapsed > WRIST_MAX_TURN_MS) {
+    if (alignment < 0.50f || now_ms - service->wrist_started_ms > WRIST_MAX_VIEW_MS) {
         service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
-    } else if (settled) {
+    } else if (!settled) {
+        service->wrist_phase = MOTION_WRIST_IN_VIEW;
+    } else if (service->wrist_phase != MOTION_WRIST_SETTLING) {
         service->wrist_settled_since_ms = now_ms;
         service->wrist_phase = MOTION_WRIST_SETTLING;
-    } else {
-        service->wrist_phase = MOTION_WRIST_TURNING;
+    } else if (now_ms - service->wrist_settled_since_ms >= WRIST_SETTLE_MS) {
+        service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
+        service->wrist_rearm_at_ms = now_ms + WRIST_COOLDOWN_MS;
+        return true;
     }
     return false;
 }
@@ -257,6 +273,7 @@ void motion_service_configure_wrist(struct motion_service *service,
     }
     /* 修改安装方向或开关时放弃当前手势，保留步数和零偏。 */
     service->wrist = wrist;
+    service->wrist_pending_until_ms = 0;
     service->wrist_phase = MOTION_WRIST_WAIT_AWAY;
     service->snapshot.wrist_raise = false;
 }
@@ -269,7 +286,7 @@ void motion_service_init(struct motion_service *service, struct motion_wrist_con
 
 void motion_service_invalidate(struct motion_service *service)
 {
-    /* 恢复后的首帧由 start_sample_window 重新建立基线。 */
+    /* 恢复首帧重新建立基线。已经确认的事件仍可在原有效期内取走。 */
     service->snapshot.ready = false;
     service->snapshot.moving = false;
     service->snapshot.health_motion = false;
@@ -328,6 +345,16 @@ void motion_service_update(struct motion_service *service, const float accel_g[3
     service->step_baseline_g += step_alpha * (accel_length_g - service->step_baseline_g);
     update_steps(service, accel_length_g - service->step_baseline_g, now_ms);
     service->snapshot.wrist_raise = detect_wrist_raise(service, turn_dps, accel_length_g, now_ms);
+    if (service->snapshot.wrist_raise) {
+        service->wrist_pending_until_ms = now_ms + WRIST_EVENT_MS;
+    }
+}
+
+bool motion_service_take_wrist_raise(struct motion_service *service, uint64_t now_ms)
+{
+    const bool pending = now_ms < service->wrist_pending_until_ms;
+    service->wrist_pending_until_ms = 0;
+    return pending;
 }
 
 void motion_service_reset_steps(struct motion_service *service)

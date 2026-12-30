@@ -1,11 +1,14 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 
 #include "motion_monitor.h"
 #include "data_manager.h"
 #include "drivers/mpu6050/mpu6050_i2c.h"
 
 #include <errno.h>
+#include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -25,28 +28,66 @@ static uint64_t motion_now_ms(void)
     return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
 }
 
+/* 仅显式诊断时打印。使用同一帧的滤波重力和去零偏角速度，不额外访问 I2C。 */
+static void report_wrist(const struct motion_service *state, uint64_t now, uint64_t gap)
+{
+    static const char *const axes[] = { "+X", "-X", "+Y", "-Y", "+Z", "-Z" };
+    static const char *const phases[] = {
+        [MOTION_WRIST_WAIT_AWAY] = "WAIT_AWAY",
+        [MOTION_WRIST_ARMING] = "ARMING",
+        [MOTION_WRIST_ARMED] = "ARMED",
+        [MOTION_WRIST_STARTING] = "STARTING",
+        [MOTION_WRIST_TURNING] = "TURNING",
+        [MOTION_WRIST_IN_VIEW] = "IN_VIEW",
+        [MOTION_WRIST_SETTLING] = "SETTLING",
+    };
+    const struct motion_snapshot *s = &state->snapshot;
+    if (!s->ready) {
+        fprintf(stderr, "[WRIST] t=%" PRIu64 " sample=INVALID dt=%" PRIu64 "\n", now, gap);
+        return;
+    }
+
+    const float *a = s->accel_g;
+    const float *v = s->gyro_dps;
+    const char *phase = !state->wrist.enabled ? "DISABLED" :
+        s->wrist_raise ? "DETECTED" : now < state->wrist_rearm_at_ms ? "COOLDOWN" :
+        phases[state->wrist_phase];
+    fprintf(stderr, "[WRIST] t=%" PRIu64 " axis=%s phase=%s align=%.2f z=%.2f "
+                    "g=%.2f dps=%.1f dt=%" PRIu64 "\n",
+            now, axes[state->wrist.watch_normal], phase, motion_service_wrist_alignment(state),
+            a[2], hypotf(hypotf(a[0], a[1]), a[2]), hypotf(hypotf(v[0], v[1]), v[2]), gap);
+}
+
 static void publish_sample(struct motion_monitor *monitor,
                            const struct mpu6050_sample *sample)
 {
     /* I2C 读写在锁外完成，配置、清零和样本更新共用一把锁。 */
     pthread_mutex_lock(&monitor->mutex);
     const uint32_t before = monitor->service.snapshot.steps;
+    const enum motion_wrist_phase phase = monitor->service.wrist_phase;
+    const bool ready = monitor->service.snapshot.ready;
+    const uint64_t last = monitor->service.last_sample_ms;
+    const uint64_t now = motion_now_ms();
     if (sample == NULL) {
         motion_service_invalidate(&monitor->service);
-        monitor->wrist_pending_until_ms = 0;
     } else {
-        const uint64_t now = motion_now_ms();
         motion_service_update(&monitor->service, sample->accel_g, sample->gyro_dps, now);
-        if (!monitor->service.snapshot.ready) {
-            monitor->wrist_pending_until_ms = 0;
-        } else if (monitor->service.snapshot.wrist_raise) {
-            /* 主循环约每 100 ms 读取一次，过期事件不补触发。 */
-            monitor->wrist_pending_until_ms = now + MAX_SNAPSHOT_AGE_MS;
-        }
     }
     const uint32_t after = monitor->service.snapshot.steps;
     const uint32_t active_ms = monitor->service.active_delta_ms;
+    struct motion_service trace;
+    const uint64_t gap = last ? now - last : 0;
+    const bool report = monitor->wrist_debug &&
+        (!monitor->wrist_report_ms || ready != monitor->service.snapshot.ready ||
+         phase != monitor->service.wrist_phase || (ready && gap > 100) ||
+         now - monitor->wrist_report_ms >= (monitor->service.snapshot.moving ? 200u : 2000u));
+    if (report) {
+        trace = monitor->service;
+        monitor->wrist_report_ms = now;
+    }
     pthread_mutex_unlock(&monitor->mutex);
+
+    if (report) report_wrist(&trace, now, gap);
 
     /* 按增量记入今日步数。保留起步回补，手动清零只影响本次会话。 */
     if (after > before) {
@@ -56,6 +97,7 @@ static void publish_sample(struct motion_monitor *monitor,
 
 static void *sample_motion(void *context)
 {
+    (void)pthread_setname_np(pthread_self(), "aw-motion");
     struct motion_monitor *monitor = context;
     struct mpu6050_i2c device = { .fd = -1 };
 
@@ -119,7 +161,9 @@ int motion_monitor_start(struct motion_monitor *monitor,
     }
 
     motion_service_init(&monitor->service, wrist);
-    monitor->wrist_pending_until_ms = 0;
+    const char *debug = getenv("AIWATCH_WRIST_DEBUG");
+    monitor->wrist_debug = debug != NULL && strcmp(debug, "1") == 0;
+    monitor->wrist_report_ms = 0;
     atomic_init(&monitor->stop_requested, false);
     atomic_init(&monitor->io_error, false);
     status = pthread_create(&monitor->thread, NULL, sample_motion, monitor);
@@ -146,6 +190,7 @@ void motion_monitor_stop(struct motion_monitor *monitor)
 
 bool motion_monitor_read(struct motion_monitor *monitor, struct motion_snapshot *snapshot)
 {
+    *snapshot = (struct motion_snapshot){0};
     if (!monitor->started) {
         return false;
     }
@@ -156,10 +201,13 @@ bool motion_monitor_read(struct motion_monitor *monitor, struct motion_snapshot 
         now - monitor->service.last_sample_ms <= MAX_SNAPSHOT_AGE_MS;
     if (available) {
         *snapshot = motion_service_get_snapshot(&monitor->service);
-        snapshot->wrist_raise = now < monitor->wrist_pending_until_ms;
     }
-    monitor->wrist_pending_until_ms = 0;
+    const uint64_t deadline = monitor->service.wrist_pending_until_ms;
+    snapshot->wrist_raise = motion_service_take_wrist_raise(&monitor->service, now);
     pthread_mutex_unlock(&monitor->mutex);
+    if (monitor->wrist_debug && deadline && !snapshot->wrist_raise) {
+        fprintf(stderr, "[WRIST] event=EXPIRED late_ms=%" PRIu64 "\n", now - deadline);
+    }
     return available;
 }
 
@@ -172,7 +220,7 @@ bool motion_monitor_configure_wrist(struct motion_monitor *monitor,
 
     pthread_mutex_lock(&monitor->mutex);
     motion_service_configure_wrist(&monitor->service, wrist);
-    monitor->wrist_pending_until_ms = 0;
+    monitor->wrist_report_ms = 0;
     pthread_mutex_unlock(&monitor->mutex);
     return true;
 }

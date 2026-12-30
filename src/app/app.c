@@ -378,7 +378,7 @@ static int run_ui(int lcd_fd)
         /* 同时到点时保留专注完成事件，停止闹钟后再显示。 */
         if (!alarm_ringing && timer_service_take_completion(&focus_timer)) {
             /* 自动唤醒屏幕，并从这次提示重新计算空闲时间。 */
-            screen_idle_start(&idle, display);
+            screen_idle_request_wake(&idle, display);
             focus_notice_show(&completion_notice);
         }
         focus_notice_update(&completion_notice);
@@ -390,14 +390,21 @@ static int run_ui(int lcd_fd)
             settings_screen_poll_audio(&settings);
         }
 
-        const bool motion_visible = motion_screen != NULL &&
+        const bool on_motion = motion_screen != NULL &&
             lv_display_get_screen_active(display) == motion_screen;
+        bool motion_visible = on_motion && screen_idle_visible(&idle);
         if ((motion_visible && !was_motion_visible) ||
             (motion_screen != NULL && lv_tick_elaps(motion_polled_at) >= 100u)) {
             motion_polled_at = lv_tick_get();
             motion_available = motion_monitor_read(&motion, &movement);
-            if (motion_available && movement.wrist_raise && !idle.backlight_on) {
-                screen_idle_start(&idle, display);
+            if (motion.wrist_debug && movement.wrist_raise) {
+                fprintf(stderr, "[WRIST] event=%s sample=%s\n",
+                        screen_idle_visible(&idle) ? "ALREADY_VISIBLE" : "REQUEST_WAKE",
+                        motion_available ? "OK" : "INVALID");
+            }
+            if (movement.wrist_raise && !screen_idle_visible(&idle)) {
+                screen_idle_request_wake(&idle, display);
+                motion_visible = on_motion;
                 /* 只统计由抬腕触发的熄屏到亮屏，不含触摸和闹钟。 */
                 if (wrist_wakes < UINT32_MAX) {
                     ++wrist_wakes;
@@ -552,7 +559,8 @@ static int run_ui(int lcd_fd)
 
         /* 计时和绘制分开，熄屏或响铃覆盖期间不重绘秒表和时钟首页。 */
         lv_obj_t *active = lv_display_get_screen_active(display);
-        bool show_clock = touch_available && idle.backlight_on && !alarm_ringing;
+        bool show_clock = touch_available && screen_idle_visible(&idle) && !alarm_ringing;
+        watchface_set_visible(&watch, screen_idle_visible(&idle) && active == screen);
         clock_screen_update(&clock_view, show_clock && active == clock_view.screen);
         stopwatch_screen_update(&stopwatch_view, show_clock && active == stopwatch_view.screen);
 
@@ -579,7 +587,17 @@ static int run_ui(int lcd_fd)
         }
 
         update_voice_session(&voice);
-        lvgl_loop_step(display, &idle, touch_available);
+        const bool waking = idle.wake_pending;
+        screen_idle_finish_wake(&idle, display);
+        if (motion.wrist_debug && waking) {
+            fprintf(stderr, "[WRIST] screen=%s\n", idle.backlight_on ? "ON" : "REFRESH_FAILED");
+        }
+        if (display_state.failed) break;
+        const bool was_lit = idle.backlight_on;
+        lvgl_loop_step(display, &idle, touch_available, active == screen);
+        if (motion.wrist_debug && was_lit && !idle.backlight_on) {
+            fprintf(stderr, "[WRIST] screen=OFF\n");
+        }
     }
     system_monitor_stop(&monitor);
     alarm_manager_stop(&alarm_manager);

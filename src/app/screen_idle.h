@@ -7,12 +7,18 @@
 struct screen_idle {
     unsigned int timeout_seconds;
     bool backlight_on;
+    bool wake_pending;
     bool wake_touch_active;
     bool keep_awake;
 };
 
 void screen_idle_start(struct screen_idle *idle, lv_display_t *display);
 void screen_idle_stop(struct screen_idle *idle);
+
+/* 唤醒请求可来自触摸回调。页面先同步数据，主循环在回调外完成写屏和点亮。 */
+bool screen_idle_visible(const struct screen_idle *idle);
+void screen_idle_request_wake(struct screen_idle *idle, lv_display_t *display);
+void screen_idle_finish_wake(struct screen_idle *idle, lv_display_t *display);
 void screen_idle_update(struct screen_idle *idle, lv_display_t *display,
                         bool touch_available);
 void screen_idle_set_keep_awake(struct screen_idle *idle,

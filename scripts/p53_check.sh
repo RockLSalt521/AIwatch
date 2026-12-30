@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# P5.3 本地构建和离屏回归。无需 sudo，不运行硬件界面，不改变开机服务。
+set -euo pipefail
+cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
+build=build/p53/cmake
+lvgl="$PWD/build/cmake-debug/_deps/lvgl-src"
+config=(-DCMAKE_BUILD_TYPE=Debug -DAIWATCH_PROFILE=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        "-DAIWATCH_VOSK_DIR:PATH=${AIWATCH_VOSK_DIR:-/opt/aiwatch/vosk-0.3.45}")
+if [[ -f "$lvgl/CMakeLists.txt" ]]; then
+    config+=("-DFETCHCONTENT_SOURCE_DIR_LVGL:PATH=$lvgl")
+fi
+
+echo "[1/3] 配置并构建独立的 P5.3 调试目录"
+cmake -S . -B "$build" "${config[@]}"
+cmake --build "$build" --parallel 2 --target aiwatch_ui screen_idle_test \
+    display_swipe_test storage_test system_test
+
+echo "[2/3] 检查熄屏、唤醒、翻页、存储、系统监控与运动"
+"$build/screen_idle_test"
+"$build/display_swipe_test"
+"$build/storage_test"
+"$build/system_test"
+cc -std=c17 -Wall -Wextra -Isrc tests/motion_service_test.c \
+    src/services/motion/motion_service.c -lm -o "$build/motion_service_test"
+"$build/motion_service_test"
+
+echo "[3/3] 检查采样脚本"
+python3 -B tests/p52_report_test.py
+python3 -B tests/p53_threads_test.py
+echo "[PASS] P5.3 build and offline checks"

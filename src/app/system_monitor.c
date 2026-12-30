@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "system_monitor.h"
 
 #include <errno.h>
@@ -6,6 +6,7 @@
 
 static void *sample_system(void *arg)
 {
+    (void)pthread_setname_np(pthread_self(), "aw-system");
     struct system_monitor *m = arg;
     for (;;) {
         /* 没有可见页面时无限期休眠，线程不操作 LVGL 或 I2C。 */

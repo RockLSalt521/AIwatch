@@ -8,7 +8,7 @@
 #include <time.h>
 
 void lvgl_loop_step(lv_display_t *display, struct screen_idle *idle,
-                    bool touch_available)
+                    bool touch_available, bool on_watchface)
 {
 #ifdef AIWATCH_PROFILE
     uint64_t start = profile_now_us();
@@ -20,11 +20,18 @@ void lvgl_loop_step(lv_display_t *display, struct screen_idle *idle,
 
     screen_idle_update(idle, display, touch_available);
 
-    /* 按 LVGL 的下一次任务时间休眠，间隔保持在 1～10 ms。 */
-    if (wait_ms == 0U) {
-        wait_ms = 1U;
-    } else if (wait_ms > 10U) {
-        wait_ms = 10U;
+    /* 触摸回调刚请求唤醒，立即回主循环更新数据，不额外等待一轮。 */
+    if (idle->wake_pending) return;
+
+    if (!idle->backlight_on) {
+        /* 暗屏继续处理输入和定时器。传感器采样由独立线程负责。 */
+        wait_ms = 50U;
+    } else {
+        bool resting = on_watchface && !idle->keep_awake &&
+                       lv_display_get_inactive_time(display) >= 1000U;
+        uint32_t limit = resting ? LV_DEF_REFR_PERIOD : 10U;
+        if (wait_ms == 0U) wait_ms = 1U;
+        if (wait_ms > limit) wait_ms = limit;
     }
 
     const struct timespec pause = {

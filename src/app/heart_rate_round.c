@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 
 #include "heart_rate_round.h"
 #include "data_manager.h"
@@ -399,6 +399,7 @@ static enum heart_rate_round_state monitor_contact(struct heart_rate_round *roun
 
 static void *run_sensor(void *context)
 {
+    (void)pthread_setname_np(pthread_self(), "aw-health");
     struct heart_rate_round *round = context;
     enum heart_rate_round_state final_state = HEART_RATE_ROUND_ERROR;
     const int fd = max30102_i2c_open();

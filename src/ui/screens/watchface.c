@@ -58,6 +58,25 @@ static void update_clock(lv_timer_t *timer)
     watchface_refresh(view);
 }
 
+void watchface_set_visible(struct watchface_view *view, bool visible)
+{
+    if (visible) {
+        if (lv_timer_get_paused(view->clock_timer)) {
+            watchface_refresh(view);
+            lv_timer_reset(view->clock_timer);
+            lv_timer_resume(view->clock_timer);
+        }
+    } else if (!lv_timer_get_paused(view->clock_timer)) {
+        lv_timer_pause(view->clock_timer);
+    }
+}
+
+static void on_enter(lv_event_t *event)
+{
+    /* 页面切换可能在本轮绘制前完成，避免先显示离开时的时间。 */
+    watchface_set_visible(lv_event_get_user_data(event), true);
+}
+
 static void add_clock_mark(lv_obj_t *dial, int32_t width, int32_t height,
                            int32_t x, int32_t y)
 {
@@ -143,5 +162,8 @@ bool watchface_create(lv_obj_t *screen, struct watchface_view *view)
     lv_obj_set_style_text_color(view->date_label, lv_color_hex(0xAFC0CC), 0);
     lv_obj_align(view->date_label, LV_ALIGN_BOTTOM_MID, 40, -10);
 
-    return lv_timer_create(update_clock, 1000, view) != NULL;
+    view->clock_timer = lv_timer_create(update_clock, 1000, view);
+    if (!view->clock_timer) return false;
+    lv_obj_add_event_cb(screen, on_enter, LV_EVENT_SCREEN_LOADED, view);
+    return true;
 }
