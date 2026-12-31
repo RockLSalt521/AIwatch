@@ -20,10 +20,10 @@ struct frame {
 static struct frame frames[4096], current;
 static unsigned used, dropped, errors, loops, gesture;
 static uint64_t handler_sum, handler_max, refresh_at, render_at;
-static lv_obj_t *home_screen, *pagers[2], *pressed_screen;
+static lv_obj_t *home_screen, *apps_screen, *stats_view, *pressed_screen;
 static uint64_t down_at, moved_at, up_at;
 static bool down, scrolling, pending_scroll;
-static int last_x[2];
+static int last_x;
 
 uint64_t profile_now_us(void)
 {
@@ -50,10 +50,9 @@ void profile_touch(bool pressed)
 static void on_scroll(lv_event_t *e)
 {
     lv_obj_t *pager = lv_event_get_current_target(e);
-    int i = pager == pagers[0] ? 0 : 1;
     int x = lv_obj_get_scroll_x(pager);
-    if (x == last_x[i]) return;
-    last_x[i] = x;
+    if (x == last_x) return;
+    last_x = x;
     /* 排除进页自动复位，保留松手后的吸附动画。 */
     if (lv_obj_get_screen(pager) != pressed_screen || (!down && !scrolling)) return;
     if (!scrolling) moved_at = profile_now_us();
@@ -73,24 +72,22 @@ static void on_refresh(lv_event_t *e)
     lv_obj_t *screen = lv_screen_active();
     current.scene = screen == home_screen ? HOME : OTHER;
     current.gesture = gesture;
-    for (int i = 0; i < 2; ++i) {
-        if (screen != lv_obj_get_screen(pagers[i])) continue;
-        current.scene = i == 0 ? APPS : STATS;
+    if (screen == apps_screen) current.scene = APPS;
+    if (screen == stats_view) {
+        current.scene = STATS;
         if (screen == pressed_screen && pending_scroll) {
-            current.x = last_x[i];
+            current.x = last_x;
             pending_scroll = false;
         }
     }
 }
 
-void profile_attach(lv_obj_t *home, lv_obj_t *apps_pager, lv_obj_t *stats_pager)
+void profile_attach(lv_obj_t *home, lv_obj_t *apps, lv_obj_t *stats_pager)
 {
     home_screen = home;
-    pagers[0] = apps_pager;
-    pagers[1] = stats_pager;
-    for (int i = 0; i < 2; ++i) {
-        lv_obj_add_event_cb(pagers[i], on_scroll, LV_EVENT_SCROLL, NULL);
-    }
+    apps_screen = apps;
+    stats_view = lv_obj_get_screen(stats_pager);
+    lv_obj_add_event_cb(stats_pager, on_scroll, LV_EVENT_SCROLL, NULL);
     lv_display_t *display = lv_obj_get_display(home);
     lv_display_add_event_cb(display, on_refresh, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(display, on_refresh, LV_EVENT_RENDER_START, NULL);

@@ -49,7 +49,7 @@ static void read_touch(lv_indev_t *input, lv_indev_data_t *data)
 #ifdef AIWATCH_PROFILE
     profile_touch(pressed);
 #endif
-    /* 仅在两个翻页界面按住时加快采样。松开、丢点或读失败恢复默认周期。 */
+    /* 菜单按下时检查拖离，Stats 按下时跟踪翻页。松开、丢点或读失败恢复默认周期。 */
     struct touch_port *port = lv_indev_get_user_data(input);
     lv_obj_t *screen = lv_display_get_screen_active(lv_indev_get_display(input));
     bool dragging = pressed && (screen == port->apps || screen == port->stats);

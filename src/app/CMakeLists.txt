@@ -26,6 +26,7 @@ target_link_libraries(aiwatch_ui PRIVATE Threads::Threads)
 add_executable(display_swipe_test EXCLUDE_FROM_ALL
     "${PROJECT_SOURCE_DIR}/tests/display_swipe_test.c"
     display_port.c
+    ../ui/components/p6_art.c
     ../ui/screens/apps_screen.c
     ../ui/screens/stats_screen.c
     ../ui/components/clock_controls.c
@@ -36,6 +37,7 @@ add_executable(screen_idle_test EXCLUDE_FROM_ALL
     "${PROJECT_SOURCE_DIR}/tests/screen_idle_test.c"
     display_port.c
     screen_idle.c
+    ../ui/components/p6_art.c
     ../ui/screens/watchface.c
 )
 

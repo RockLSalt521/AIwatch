@@ -1,4 +1,4 @@
-/* 虚拟时钟只验证翻页、吸附、分块和最终像素，不用于计算实机帧率。 */
+/* 虚拟时钟验证菜单导航、翻页吸附、分块和最终像素，不用于计算实机帧率。 */
 #include "app/display_port.h"
 #include "lcd.h"
 #include "ui/screens/apps_screen.h"
@@ -98,10 +98,16 @@ static void press(int x, int y, unsigned ms)
     advance(ms);
 }
 
-static void release(void)
+static void release_for(unsigned ms)
 {
     finger.state = LV_INDEV_STATE_RELEASED;
-    advance(900);
+    advance(ms);
+}
+
+static void tap(int x, int y)
+{
+    press(x, y, 90);
+    release_for(100);
 }
 
 /* The checksum tracks final visible pixels, including stale pixels left after a scroll. */
@@ -113,26 +119,58 @@ static unsigned image(void)
     return value;
 }
 
-static void swipe(lv_obj_t *screen, lv_obj_t *pager, int dir, int page)
+static unsigned check_opening(lv_obj_t *home, lv_obj_t *apps)
 {
-    bool app = screen != stats.screen;
+    /* 展开约 250 ms。中心图标在展开期间也不能响应短按。 */
+    tap(118, 130);
+    CHECK(lv_screen_active() == apps);
+    unsigned opening = image();
+    press(120, 155, 65);
+    release_for(350);
+    CHECK(lv_screen_active() == apps && image() != opening);
+    unsigned settled = image();
+    pixels = 0;
+    advance(400);
+    CHECK(!pixels && !open_chunks);
+
+    /* 再次从表盘展开。在动画中按下，展开结束后才松手。 */
+    tap(29, 28);
+    CHECK(lv_screen_active() == home);
+    tap(118, 130);
+    CHECK(lv_screen_active() == apps && image() != settled);
+    press(120, 155, 230);
+    release_for(150);
+    CHECK(lv_screen_active() == apps && image() == settled);
+
+    /* 空白、长按、滑离后回到按下点，都不应打开应用。 */
+    tap(10, 270);
+    CHECK(lv_screen_active() == apps);
+    press(120, 155, 800);
+    release_for(100);
+    CHECK(lv_screen_active() == apps);
+    press(120, 155, 65);
+    press(142, 155, 65);
+    press(120, 155, 65);
+    release_for(100);
+    CHECK(lv_screen_active() == apps && image() == settled);
+    return settled;
+}
+
+static void swipe_stats(int dir, int page)
+{
     frames = chunks = pixels = 0;
     CHECK(open_chunks == 0);
-    for (int i = 0; i <= 10; ++i) press(120 + dir * (80 - 16 * i), app ? 88 : 128, 35);
+    for (int i = 0; i <= 10; ++i) press(120 + dir * (80 - 16 * i), 128, 35);
     /* 立即松手，让惯性参与吸附，验证双向快滑都不会跨页。 */
-    release();
-    printf("%s page=%d x=%d frames=%u chunks=%u px=%u image=%08x\n",
-           app ? "Apps" : "Stats", page, (int)lv_obj_get_scroll_x(pager),
+    release_for(900);
+    printf("Stats page=%d x=%d frames=%u chunks=%u px=%u image=%08x\n",
+           page, (int)lv_obj_get_scroll_x(stats.pager),
            frames, chunks, pixels, image());
-    CHECK(lv_screen_active() == screen && lv_obj_get_scroll_x(pager) == page * LCD_WIDTH);
+    CHECK(lv_screen_active() == stats.screen && lv_obj_get_scroll_x(stats.pager) == page * LCD_WIDTH);
     CHECK(frames >= 2 && chunks > 0 && pixels > 0 && !open_chunks);
-    if (app) {
-        CHECK(strcmp(lv_label_get_text(lv_obj_get_child(screen, 2)), page ? "2 / 2" : "1 / 2") == 0);
-    } else {
-        const char *name[] = { "Today", "7 days", "History" };
-        CHECK(stats.page == page && !strcmp(lv_label_get_text(stats.title), name[page]));
-        if (page == 2) CHECK(!strcmp(lv_label_get_text(stats.bpm[0]), "77"));
-    }
+    const char *name[] = { "Today", "7 days", "History" };
+    CHECK(stats.page == page && !strcmp(lv_label_get_text(stats.title), name[page]));
+    if (page == 2) CHECK(!strcmp(lv_label_get_text(stats.bpm[0]), "77"));
 }
 
 int main(void)
@@ -147,46 +185,47 @@ int main(void)
     lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
     lv_indev_set_display(pointer, display);
     lv_indev_set_read_cb(pointer, source);
-    lv_obj_t *home = lv_screen_active(), *screens[6];
-    for (int i = 0; i < 6; ++i) screens[i] = lv_obj_create(NULL);
+    lv_obj_t *home = lv_screen_active();
+    lv_obj_t *info = lv_obj_create(NULL), *settings = lv_obj_create(NULL);
+    lv_obj_t *clock_page = lv_obj_create(NULL), *voice = lv_obj_create(NULL);
+    lv_obj_t *health = lv_obj_create(NULL), *motion = lv_obj_create(NULL);
     stats_screen_create(&stats, lv_display_get_layer_top(display));
-    lv_obj_t *pager = apps_screen_connect(home, screens[0], screens[1], screens[2], screens[3], screens[4],
-                        screens[5], stats.screen);
+    lv_obj_t *apps = apps_screen_connect(home, info, settings, clock_page, voice,
+                                         health, motion, stats.screen);
+    CHECK(apps && apps != home && apps != stats.screen);
     advance(150);
     CHECK(pixels == LCD_WIDTH * LCD_HEIGHT);
     pixels = chunks = 0;
     lv_obj_invalidate(home);
     advance(100);
     CHECK(!pixels && !chunks && !open_chunks);
-    press(118, 130, 90);
-    release();
-    lv_obj_t *apps = lv_screen_active();
-    CHECK(apps != home && apps != stats.screen);
-    CHECK(pager != NULL);
-    unsigned first = image();
-    swipe(apps, pager, 1, 1);
-    unsigned second = image();
-    CHECK(first != second);
-    swipe(apps, pager, -1, 0);
-    CHECK(image() == first);
-    swipe(apps, pager, 1, 1);
-    CHECK(image() == second);
-    press(120, 155, 90);
-    release();
+    unsigned menu = check_opening(home, apps);
+    const struct { int x, y; lv_obj_t *screen; } entries[] = {
+        {120, 155, motion}, {120, 73, clock_page}, {191, 114, health},
+        {191, 196, voice},  {120, 237, settings},  {49, 196, info},
+    };
+    for (size_t i = 0; i < sizeof entries / sizeof entries[0]; ++i) {
+        tap(entries[i].x, entries[i].y);
+        CHECK(lv_screen_active() == entries[i].screen);
+        tap(120, 234);
+        /* 从应用返回后，100 ms 内应已恢复完整菜单，不重播展开。 */
+        CHECK(lv_screen_active() == apps && image() == menu);
+    }
+    tap(49, 114);
     CHECK(lv_screen_active() == stats.screen && stats.page == 0);
     unsigned today = image();
-    swipe(stats.screen, stats.pager, 1, 1);
+    swipe_stats(1, 1);
     unsigned week = image();
     press(30, 125, 85);
-    release();
+    release_for(900);
     CHECK(stats.selection == 0 && strstr(lv_label_get_text(stats.detail), "200 steps"));
     press(210, 125, 85);
-    release();
+    release_for(900);
     CHECK(stats.selection == STATS_TODAY && image() == week);
-    swipe(stats.screen, stats.pager, 1, 2);
-    swipe(stats.screen, stats.pager, -1, 1);
+    swipe_stats(1, 2);
+    swipe_stats(-1, 1);
     CHECK(image() == week);
-    swipe(stats.screen, stats.pager, -1, 0);
+    swipe_stats(-1, 0);
     CHECK(image() == today);
     /* 模拟快速连续翻页，松手到下一划的间隔仅 260 ms。 */
     const int pages[] = { 1, 2, 1, 0 };
@@ -194,15 +233,15 @@ int main(void)
     for (int j = 0; j < 4; ++j) {
         int dir = j < 2 ? 1 : -1;
         for (int i = 0; i <= 10; ++i) press(120 + dir * (80 - 16 * i), 128, 20);
-        finger.state = LV_INDEV_STATE_RELEASED;
-        advance(260);
+        release_for(260);
         CHECK(stats.page == pages[j] && lv_obj_get_scroll_x(stats.pager) == pages[j] * LCD_WIDTH);
     }
     CHECK(image() == today);
-    press(48, 26, 90);
-    release();
-    CHECK(lv_screen_active() == apps && image() == second);
+    tap(48, 26);
+    CHECK(lv_screen_active() == apps && image() == menu);
+    tap(29, 28);
+    CHECK(lv_screen_active() == home);
     lv_deinit();
-    puts("[PASS] Apps and Stats pointer swipes, snap, labels, frame boundaries, pixel round trips");
+    puts("[PASS] Apps opening, touch guards, seven routes and back, Stats swipes, snap, labels and pixels");
     return 0;
 }

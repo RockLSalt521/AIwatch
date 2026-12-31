@@ -1,15 +1,38 @@
 #include "apps_screen.h"
-#include "ui/components/pager.h"
+#include "ui/components/p6_art.h"
 
+#include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 
-enum { APPS_PAGE_HEIGHT = 144 };
+enum { CENTER_X = 120, CENTER_Y = 155, OPEN_MS = 250, TAP_SLOP = 14 };
+enum slot {
+    SLOT_CLOCK, SLOT_HEALTH, SLOT_VOICE, SLOT_SETTINGS, SLOT_INFO, SLOT_STATS,
+    SLOT_RUN, SLOT_BACK, SLOT_COUNT
+};
 
-static int32_t display_width(lv_obj_t *obj)
-{
-    return lv_display_get_horizontal_resolution(lv_obj_get_display(obj));
-}
+/* 240×280，前六项从正上方顺时针排列。点击圈比图标稍大，互不相交。 */
+static const struct {
+    enum p6_icon icon;
+    int x, y, radius;
+} slots[SLOT_COUNT] = {
+    [SLOT_CLOCK]    = { P6_CLOCK,    120,  73, 31 },
+    [SLOT_HEALTH]   = { P6_HEALTH,   191, 114, 31 },
+    [SLOT_VOICE]    = { P6_VOICE,    191, 196, 31 },
+    [SLOT_SETTINGS] = { P6_SETTINGS, 120, 237, 31 },
+    [SLOT_INFO]     = { P6_INFO,      49, 196, 31 },
+    [SLOT_STATS]    = { P6_STATS,     49, 114, 31 },
+    [SLOT_RUN]      = { P6_RUN, CENTER_X, CENTER_Y, 35 },
+    [SLOT_BACK]     = { P6_BACK,      29,  28, 25 },
+};
+
+struct menu {
+    lv_obj_t *screen;
+    lv_obj_t *outer[SLOT_RUN]; /* SLOT_RUN 之前的六个外圈图标 */
+    lv_obj_t *dest[SLOT_COUNT];
+    lv_obj_t *pressed;
+    lv_point_t start;
+    bool opening;
+};
 
 /* 按钮携带目标页面，切换时保留已创建的页面对象。 */
 static void switch_screen(lv_event_t *event)
@@ -31,94 +54,82 @@ static void add_navigation_button(lv_obj_t *parent, const char *text,
     lv_obj_add_event_cb(button, switch_screen, LV_EVENT_CLICKED, destination);
 }
 
-/* 每个子页占一个屏宽，横滑交给父容器，由父容器按页吸附。 */
-static lv_obj_t *create_apps_page(lv_obj_t *pager, int32_t width, int32_t x)
+/* 六个外圈图标共享一条动画，中心图标最后绘制并保持原位。 */
+static void unfold(void *var, int32_t progress)
 {
-    lv_obj_t *page = lv_obj_create(pager);
-    lv_obj_remove_style_all(page);
-    lv_obj_set_size(page, width, APPS_PAGE_HEIGHT);
-    lv_obj_set_pos(page, x, 0);
-    lv_obj_set_scrollable(page, false);
-    lv_obj_set_scroll_chain_hor(page, true);
-    lv_obj_set_snappable(page, true);
-    return page;
-}
-
-static void update_apps_page_indicator(lv_event_t *event)
-{
-    lv_obj_t *pager = lv_event_get_current_target(event);
-    lv_obj_t *indicator = lv_event_get_user_data(event);
-
-    /* 越过半个屏宽时切换页码，文字变化时才更新标签。 */
-    const char *text = lv_obj_get_scroll_x(pager) < display_width(pager) / 2
-                           ? "1 / 2"
-                           : "2 / 2";
-    if (strcmp(lv_label_get_text(indicator), text) != 0) {
-        lv_label_set_text(indicator, text);
+    struct menu *m = var;
+    m->opening = progress < 1000;
+    for (int i = 0; i < SLOT_RUN; ++i) {
+        int x = CENTER_X + (slots[i].x - CENTER_X) * progress / 1000;
+        int y = CENTER_Y + (slots[i].y - CENTER_Y) * progress / 1000;
+        lv_obj_set_pos(m->outer[i], x - 23, y - 23);
     }
 }
 
-/* 表针和柱状图只用于绘制，触摸交给外层按钮。 */
-static void icon_bar(lv_obj_t *dial, int32_t w, int32_t h, int32_t x, int32_t y)
+static void from_home(lv_event_t *event)
 {
-    lv_obj_t *hand = lv_obj_create(dial);
-    lv_obj_remove_style_all(hand);
-    lv_obj_set_size(hand, w, h);
-    lv_obj_align(hand, LV_ALIGN_CENTER, x, y);
-    lv_obj_set_style_bg_color(hand, lv_color_hex(0xCFFFF1), 0);
-    lv_obj_set_style_bg_opa(hand, LV_OPA_COVER, 0);
-    lv_obj_set_clickable(hand, false);
-    lv_obj_set_scrollable(hand, false);
+    struct menu *m = lv_event_get_user_data(event);
+    m->pressed = NULL;
+    unfold(m, 0);
+    lv_anim_t anim;
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, m);
+    lv_anim_set_exec_cb(&anim, unfold);
+    lv_anim_set_values(&anim, 0, 1000);
+    lv_anim_set_duration(&anim, OPEN_MS);
+    lv_anim_set_path_cb(&anim, lv_anim_path_ease_out);
+    if (!lv_anim_start(&anim)) unfold(m, 1000);
+    lv_screen_load(m->screen);
 }
 
-/* 图标用短按打开应用，从图标上起滑时由父容器翻页。 */
-static void add_app_button(lv_obj_t *parent, const char *glyph,
-                           const char *text, int32_t x, int32_t y,
-                           lv_obj_t *destination)
+static lv_obj_t *destination(const struct menu *m, lv_point_t point)
 {
-    lv_obj_t *button = lv_button_create(parent);
-    lv_obj_remove_style_all(button);
-    lv_obj_set_size(button, 96, 64);
-    lv_obj_align(button, LV_ALIGN_TOP_LEFT, x, y);
-    lv_obj_set_scrollable(button, false);
-    lv_obj_set_scroll_chain_hor(button, true);
-    lv_obj_add_event_cb(button, switch_screen, LV_EVENT_SHORT_CLICKED,
-                        destination);
-
-    lv_obj_t *icon_bg = lv_obj_create(button);
-    lv_obj_remove_style_all(icon_bg);
-    lv_obj_set_size(icon_bg, 34, 34);
-    lv_obj_set_style_radius(icon_bg, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(icon_bg, lv_color_hex(0x244E75), 0);
-    lv_obj_set_style_bg_opa(icon_bg, LV_OPA_COVER, 0);
-    /* 圆底负责显示，外层按钮负责接收触摸。 */
-    lv_obj_set_clickable(icon_bg, false);
-    lv_obj_set_scrollable(icon_bg, false);
-    lv_obj_align(icon_bg, LV_ALIGN_CENTER, 0, -11);
-
-    if (glyph && !*glyph) {
-        lv_obj_set_style_bg_color(icon_bg, lv_color_hex(0x155957), 0);
-        icon_bar(icon_bg, 4, 9, -7, 4);
-        icon_bar(icon_bg, 4, 19, 0, -1);
-        icon_bar(icon_bg, 4, 14, 7, 1);
-    } else if (glyph == NULL) {
-        lv_obj_set_style_bg_color(icon_bg, lv_color_hex(0x194A48), 0);
-        lv_obj_set_style_border_color(icon_bg, lv_color_hex(0x7BDECA), 0);
-        lv_obj_set_style_border_width(icon_bg, 2, 0);
-        icon_bar(icon_bg, 2, 11, 0, -4);
-        icon_bar(icon_bg, 8, 2, 3, 0);
-    } else {
-        lv_obj_t *icon = lv_label_create(icon_bg);
-        lv_label_set_text(icon, glyph);
-        lv_obj_set_style_text_font(icon, &lv_font_montserrat_20, 0);
-        lv_obj_set_style_text_color(icon, lv_color_hex(0xF3F4F6), 0);
-        lv_obj_center(icon);
+    for (int i = 0; i < SLOT_COUNT; ++i) {
+        int dx = point.x - slots[i].x;
+        int dy = point.y - slots[i].y;
+        if (dx * dx + dy * dy <= slots[i].radius * slots[i].radius) {
+            return m->dest[i];
+        }
     }
+    return NULL;
+}
 
-    lv_obj_t *caption = lv_label_create(button);
-    lv_label_set_text(caption, text);
-    lv_obj_set_style_text_color(caption, lv_color_hex(0xF3F4F6), 0);
-    lv_obj_align(caption, LV_ALIGN_CENTER, 0, 18);
+/* 屏幕统一收触摸。动画中按下、空白处起滑、拖出后又滑回都不算轻点。 */
+static void menu_event(lv_event_t *event)
+{
+    struct menu *m = lv_event_get_user_data(event);
+    if (lv_event_get_target(event) != lv_event_get_current_target(event)) return;
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_DELETE) {
+        lv_anim_delete(m, unfold);
+        lv_free(m);
+        return;
+    }
+    if (code == LV_EVENT_SCREEN_UNLOAD_START) {
+        m->pressed = NULL;
+        if (lv_anim_delete(m, unfold)) unfold(m, 1000);
+        return;
+    }
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING &&
+        code != LV_EVENT_SHORT_CLICKED) return;
+
+    lv_indev_t *input = lv_indev_active();
+    if (!input || lv_indev_get_type(input) != LV_INDEV_TYPE_POINTER) return;
+    lv_point_t point;
+    lv_indev_get_point(input, &point);
+    if (code == LV_EVENT_PRESSED) {
+        m->start = point;
+        m->pressed = m->opening ? NULL : destination(m, point);
+        return;
+    }
+    if (!m->pressed) return;
+    int dx = point.x - m->start.x, dy = point.y - m->start.y;
+    if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) m->pressed = NULL;
+    if (code == LV_EVENT_SHORT_CLICKED) {
+        lv_obj_t *target = m->pressed;
+        m->pressed = NULL;
+        if (target && target == destination(m, point)) lv_screen_load(target);
+    }
 }
 
 lv_obj_t *apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
@@ -126,49 +137,34 @@ lv_obj_t *apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
                               lv_obj_t *voice, lv_obj_t *heart_rate, lv_obj_t *motion,
                               lv_obj_t *stats)
 {
+    struct menu *m = lv_malloc(sizeof *m);
+    if (!m) return NULL;
     lv_obj_t *apps = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(apps, lv_color_hex(0x111822), 0);
+    if (!apps) {
+        lv_free(m);
+        return NULL;
+    }
+    *m = (struct menu){
+        .screen = apps,
+        .dest = { [SLOT_CLOCK] = clock_page, [SLOT_HEALTH] = heart_rate, [SLOT_VOICE] = voice,
+                  [SLOT_SETTINGS] = settings, [SLOT_INFO] = info, [SLOT_STATS] = stats,
+                  [SLOT_RUN] = motion, [SLOT_BACK] = home },
+    };
+    lv_obj_set_style_bg_color(apps, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(apps, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(apps, false);
+    lv_obj_set_clickable(apps, true);
+    lv_obj_add_event_cb(apps, menu_event, LV_EVENT_ALL, m);
+    lv_obj_set_pos(p6_image(apps, P6_TITLE), 98, 16);
+    lv_obj_set_pos(p6_image(apps, P6_BACK), slots[SLOT_BACK].x - 17, slots[SLOT_BACK].y - 17);
+    for (int i = 0; i < SLOT_RUN; ++i) m->outer[i] = p6_image(apps, slots[i].icon);
+    lv_obj_set_pos(p6_image(apps, P6_RUN), CENTER_X - 29, CENTER_Y - 29);
+    unfold(m, 1000);
 
-    lv_obj_t *title = lv_label_create(apps);
-    lv_label_set_text(title, "Apps");
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(title, lv_color_hex(0xF3F4F6), 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 16);
-
-    /* 只滚动图标区域，标题、页码和 Back 按钮留在外面。 */
-    int32_t width = display_width(home);
-    lv_obj_t *pager = lv_obj_create(apps);
-    lv_obj_remove_style_all(pager);
-    lv_obj_set_size(pager, width, APPS_PAGE_HEIGHT);
-    lv_obj_align(pager, LV_ALIGN_TOP_MID, 0, 48);
-    pager_configure(pager);
-
-    lv_obj_t *first_page = create_apps_page(pager, width, 0);
-    lv_obj_t *second_page = create_apps_page(pager, width, width);
-
-    lv_obj_t *page_indicator = lv_label_create(apps);
-    lv_label_set_text(page_indicator, "1 / 2");
-    lv_obj_set_style_text_color(page_indicator, lv_color_hex(0xAFC0CC), 0);
-    lv_obj_align(page_indicator, LV_ALIGN_BOTTOM_RIGHT, -12, -36);
-    lv_obj_add_event_cb(pager, update_apps_page_indicator, LV_EVENT_SCROLL,
-                        page_indicator);
-
-    add_app_button(first_page, "i", "Info", 16, 4, info);
-    add_app_button(first_page, LV_SYMBOL_SETTINGS, "Settings", 128, 4, settings);
-    add_app_button(first_page, "M", "Motion", 16, 76, motion);
-    add_app_button(first_page, NULL, "Clock", 128, 76, clock_page);
-    add_app_button(second_page, "V", "Voice", 16, 4, voice);
-    add_app_button(second_page, "H", "Health", 128, 4, heart_rate);
-    add_app_button(second_page, "", "Stats", 72, 76, stats);
-
-    /* 轻点表盘本身打开 Apps。 */
     lv_obj_set_clickable(home, true);
-    lv_obj_add_event_cb(home, switch_screen, LV_EVENT_SHORT_CLICKED, apps);
+    lv_obj_add_event_cb(home, from_home, LV_EVENT_SHORT_CLICKED, m);
 
-    /* 各应用返回同一个 Apps 页面，保留菜单滚动位置。 */
-    add_navigation_button(apps, "Back", home);
+    /* 应用返回只切屏，不重播进场动画。 */
     add_navigation_button(info, "Back", apps);
     add_navigation_button(settings, "Back", apps);
     add_navigation_button(clock_page, "Back", apps);
@@ -187,5 +183,5 @@ lv_obj_t *apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
     lv_label_set_text(caption, LV_SYMBOL_LEFT " Back");
     lv_obj_center(caption);
     lv_obj_add_event_cb(back, switch_screen, LV_EVENT_SHORT_CLICKED, apps);
-    return pager;
+    return apps;
 }

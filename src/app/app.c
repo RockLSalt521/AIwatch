@@ -264,6 +264,7 @@ static int run_ui(int lcd_fd)
     settings.volume_percent = prefs.volume_percent;
     settings.storage = storage;
     motion.storage = storage;
+    watch.storage = storage;
     struct stats_screen_view stats = { .storage = storage };
     uint32_t audio_polled_at = lv_tick_get();
 
@@ -351,12 +352,16 @@ static int run_ui(int lcd_fd)
         lv_obj_t *stopwatch_screen = stopwatch_screen_create(&stopwatch_view);
         lv_obj_t *clock_screen = clock_screen_create(&clock_view, alarm_screen, timer_screen,
                                                      focus_screen, stopwatch_screen);
-        lv_obj_t *apps_pager = apps_screen_connect(screen, info_screen, settings_screen,
+        lv_obj_t *apps = apps_screen_connect(screen, info_screen, settings_screen,
             clock_screen, voice_screen, heart_rate_screen, motion_screen, stats_screen);
-        touch.apps = lv_obj_get_screen(apps_pager);
+        if (!apps) {
+            fputs("Could not create Apps menu\n", stderr);
+            display_state.failed = true;
+        }
+        touch.apps = apps;
         touch.stats = stats.screen;
 #ifdef AIWATCH_PROFILE
-        profile_attach(screen, apps_pager, stats.pager);
+        if (apps) profile_attach(screen, apps, stats.pager);
 #endif
 
         face_screen_connect(screen, &face_playback);
