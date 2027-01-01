@@ -5,6 +5,7 @@
 #include "ui/components/p6_art.h"
 #include "ui/screens/apps_screen.h"
 #include "ui/screens/motion_screen.h"
+#include "ui/screens/heart_rate_screen.h"
 #include "ui/screens/stats_screen.h"
 
 #include <stdio.h>
@@ -18,6 +19,7 @@ static uint32_t tick = 1;
 static lv_indev_data_t finger;
 static struct stats_screen_view stats;
 static struct motion_screen_view motion_view;
+static struct heart_rate_screen_view health_view;
 static lv_obj_t *motion;
 static lv_display_t *display;
 static lv_obj_t *title_ref;
@@ -299,7 +301,7 @@ static void check_route(lv_obj_t *apps, int x, int y, lv_obj_t *target)
     press(x, y, 90);
     release_for(300);
     CHECK(lv_screen_active() == target);
-    if (target == motion) tap(29, 28);
+    if (target == motion || target == health_view.screen) tap(29, 28);
     else if (target == stats.screen) tap(48, 26);
     else tap(120, 234);
     advance(220);
@@ -447,7 +449,7 @@ int main(int argc, char **argv)
     lv_obj_set_hidden(title_ref, true);
     lv_obj_t *info = lv_obj_create(NULL), *settings = lv_obj_create(NULL);
     lv_obj_t *clock_page = lv_obj_create(NULL), *voice = lv_obj_create(NULL);
-    lv_obj_t *health = lv_obj_create(NULL);
+    lv_obj_t *health = heart_rate_screen_create(&health_view);
     motion = motion_screen_create(&motion_view, NULL, NULL);
     stats_screen_create(&stats, lv_display_get_layer_top(display));
     lv_obj_t *apps = apps_screen_connect(home, info, settings, clock_page, voice,
@@ -457,6 +459,7 @@ int main(int argc, char **argv)
     });
     CHECK(apps && apps != home && apps != stats.screen);
     motion_view.menu = apps;
+    health_view.menu = apps;
     advance(150);
     CHECK(pixels == LCD_WIDTH * LCD_HEIGHT);
     pixels = chunks = 0;
@@ -485,6 +488,12 @@ int main(int argc, char **argv)
             CHECK(lv_screen_active() == motion && motion_view.in_details);
             tap(29, 28);
             CHECK(lv_screen_active() == motion && !motion_view.in_details);
+            tap(29, 28);
+        } else if (entries[i].screen == health) {
+            tap(120, 244);
+            CHECK(lv_screen_active() == health && health_view.in_history);
+            tap(29, 28);
+            CHECK(lv_screen_active() == health && !health_view.in_history);
             tap(29, 28);
         } else tap(120, 234);
         /* 从应用返回后，100 ms 内应已恢复完整菜单，不重播展开。 */

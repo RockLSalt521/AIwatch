@@ -3,6 +3,7 @@ target_sources(aiwatch_ui PRIVATE
     components/countdown_view.c
     components/face_view.c
     components/p6_art.c
+    components/p6_controls.c
     components/focus_notice.c
     components/pager.c
     screens/alarm_screen.c
