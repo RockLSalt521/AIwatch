@@ -1,6 +1,6 @@
 #include "apps_screen.h"
 #include "apps_layout.h"
-#include "ui/components/p6_art.h"
+#include "ui/components/p6_controls.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -547,16 +547,6 @@ lv_obj_t *apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
             add_navigation_button(m->entries[i].page, apps, i == INFO ? leave_info : switch_screen);
     }
 
-    /* Stats 使用顶部返回，底部留给页码和历史翻页。 */
-    lv_obj_t *back = lv_button_create(stats);
-    lv_obj_set_size(back, 62, 36);
-    lv_obj_align(back, LV_ALIGN_TOP_MID, -71, 9);
-    lv_obj_set_style_pad_all(back, 0, 0);
-    lv_obj_set_style_bg_color(back, lv_color_hex(0x223548), 0);
-    lv_obj_set_style_shadow_width(back, 0, 0);
-    lv_obj_t *caption = lv_label_create(back);
-    lv_label_set_text(caption, LV_SYMBOL_LEFT " Back");
-    lv_obj_center(caption);
-    lv_obj_add_event_cb(back, switch_screen, LV_EVENT_SHORT_CLICKED, apps);
+    p6_back_button(stats, switch_screen, apps);
     return apps;
 }

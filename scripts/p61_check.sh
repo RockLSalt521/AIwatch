@@ -9,7 +9,8 @@ case "${1:-}" in
     --p63) build=build/p63/cmake; version=P6.3 ;;
     --p641) build=build/p641/cmake; version=P6.4.1; screen_tests=(motion_screen_test) ;;
     --p642) build=build/p642/cmake; version=P6.4.2; screen_tests=(motion_screen_test heart_rate_screen_test) ;;
-    *) echo "Usage: bash scripts/p61_check.sh [--p62|--p63|--p641|--p642]" >&2; exit 2 ;;
+    --p643) build=build/p643/cmake; version=P6.4.3; screen_tests=(motion_screen_test heart_rate_screen_test stats_screen_test) ;;
+    *) echo "Usage: bash scripts/p61_check.sh [--p62|--p63|--p641|--p642|--p643]" >&2; exit 2 ;;
 esac
 lvgl="$PWD/build/cmake-debug/_deps/lvgl-src"
 config=(-DCMAKE_BUILD_TYPE=Debug -DAIWATCH_PROFILE=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

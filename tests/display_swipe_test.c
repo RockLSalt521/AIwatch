@@ -301,8 +301,7 @@ static void check_route(lv_obj_t *apps, int x, int y, lv_obj_t *target)
     press(x, y, 90);
     release_for(300);
     CHECK(lv_screen_active() == target);
-    if (target == motion || target == health_view.screen) tap(29, 28);
-    else if (target == stats.screen) tap(48, 26);
+    if (target == motion || target == health_view.screen || target == stats.screen) tap(29, 28);
     else tap(120, 234);
     advance(220);
     CHECK(lv_screen_active() == apps && image() == before);
@@ -421,9 +420,10 @@ static void swipe_stats(int dir, int page)
            frames, chunks, pixels, image());
     CHECK(lv_screen_active() == stats.screen && lv_obj_get_scroll_x(stats.pager) == page * LCD_WIDTH);
     CHECK(frames >= 2 && chunks > 0 && pixels > 0 && !open_chunks);
-    const char *name[] = { "Today", "7 days", "History" };
-    CHECK(stats.page == page && !strcmp(lv_label_get_text(stats.title), name[page]));
-    if (page == 2) CHECK(!strcmp(lv_label_get_text(stats.bpm[0]), "77"));
+    const enum p6_icon name[] = { P6_S_TODAY, P6_S_WEEK, P6_H_HISTORY };
+    p6_set_image(title_ref, name[page]);
+    CHECK(stats.page == page && lv_image_get_src(stats.title) == lv_image_get_src(title_ref));
+    if (page == 2) CHECK(!strcmp(lv_label_get_text(stats.history.pulse[0]), "77"));
 }
 
 int main(int argc, char **argv)
@@ -512,7 +512,7 @@ int main(int argc, char **argv)
     unsigned week = image();
     press(30, 125, 85);
     release_for(900);
-    CHECK(stats.selection == 0 && strstr(lv_label_get_text(stats.detail), "200 steps"));
+    CHECK(stats.selection == 0 && !strcmp(lv_label_get_text(stats.detail), "200"));
     press(210, 125, 85);
     release_for(900);
     CHECK(stats.selection == STATS_TODAY && image() == week);
@@ -531,7 +531,7 @@ int main(int argc, char **argv)
         CHECK(stats.page == pages[j] && lv_obj_get_scroll_x(stats.pager) == pages[j] * LCD_WIDTH);
     }
     CHECK(image() == today);
-    tap(48, 26);
+    tap(29, 28);
     CHECK(lv_screen_active() == apps && image() == menu);
     lv_obj_t *routes[] = { motion, clock_page, health, voice, settings, info, stats.screen };
     check_layouts(apps, routes, menu);

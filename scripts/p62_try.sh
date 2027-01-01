@@ -15,6 +15,8 @@ elif [[ ${1:-} == --p641 ]]; then
     phase=p641
 elif [[ ${1:-} == --p642 ]]; then
     phase=p642
+elif [[ ${1:-} == --p643 ]]; then
+    phase=p643
 fi
 build=build/$phase/cmake
 unit=aiwatch-ui.service
@@ -38,11 +40,18 @@ elif [[ $phase == p641 ]]; then
 elif [[ $phase == p642 ]]; then
     echo "进入健康，观察未放手指、测量中和获得读数时的提示。移开手指后，检查上次读数标记和等待状态。"
     echo "点「查看记录」核对本次试跑的测量结果。临时库不预填健康读数。"
+elif [[ $phase == p643 ]]; then
+    echo "临时库预置七天运动数据和 5 条虚构健康记录，仅供演示。"
+    echo "进入统计，编辑今日步数目标，左右滑动切页。点按趋势柱查看当天数据，再到历史记录翻页。"
 fi
 echo "试跑会暂时停止开机服务，中断当前计时和闹钟。Ctrl+C 退出并恢复服务。"
 echo "示例库为 6420 / 8000 步、32 分钟，抬腕 ON，屏幕轴 -Z，15 秒熄屏。"
 sudo -v
-db=$(sudo "$build/p62_demo" --sample)
+if [[ $phase == p643 ]]; then
+    db=$(sudo "$build/p62_demo" --stats)
+else
+    db=$(sudo "$build/p62_demo" --sample)
+fi
 [[ $db =~ ^/run/aiwatch-p62-[[:alnum:]]{6}/test\.db$ ]] || exit 1
 echo "临时数据库 $db"
 require_service

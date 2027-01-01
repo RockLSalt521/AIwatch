@@ -201,25 +201,7 @@ static void screen_event(lv_event_t *event)
 static void create_overview(struct motion_screen_view *v)
 {
     lv_obj_t *p = v->overview;
-    lv_obj_t *ring = v->ring = lv_arc_create(p);
-    lv_obj_remove_style_all(ring);
-    lv_obj_set_size(ring, 192, 192);
-    lv_obj_align(ring, LV_ALIGN_TOP_MID, 0, 52);
-    lv_obj_set_clickable(ring, false);
-    lv_obj_set_scrollable(ring, false);
-    lv_obj_set_style_arc_width(ring, 12, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(ring, 12, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(ring, lv_color_hex(0x272b27), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(ring, lv_color_hex(LIME), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(ring, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(ring, true, LV_PART_INDICATOR);
-    lv_obj_set_style_pad_all(ring, -3, LV_PART_KNOB);
-    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    lv_obj_set_style_bg_color(ring, lv_color_hex(0x111803), LV_PART_KNOB);
-    lv_arc_set_rotation(ring, 180);
-    lv_arc_set_bg_angles(ring, 0, 180);
-    lv_arc_set_range(ring, 0, 180);
-    lv_arc_set_value(ring, 0);
+    v->ring = p6_step_arc(p, 52, LIME);
 
     v->caption = p6_art(p, P6_M_TODAY, LIME, 0, 79);
     v->today = p6_label(p, "--", &lv_font_montserrat_42, WHITE, 0, 98);

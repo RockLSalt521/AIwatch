@@ -36,6 +36,7 @@ add_executable(display_swipe_test EXCLUDE_FROM_ALL
     ../ui/screens/apps_screen.c
     ../ui/screens/apps_layout.c
     ../ui/components/p6_controls.c
+    ../ui/components/health_history.c
     ../ui/screens/heart_rate_screen.c
     ../ui/screens/motion_screen.c
     ../ui/screens/stats_screen.c
@@ -62,12 +63,23 @@ add_executable(motion_screen_test EXCLUDE_FROM_ALL
 add_executable(heart_rate_screen_test EXCLUDE_FROM_ALL
     "${PROJECT_SOURCE_DIR}/tests/heart_rate_screen_test.c"
     ../ui/components/p6_controls.c
+    ../ui/components/health_history.c
     health_readout.c
     ../ui/screens/heart_rate_screen.c
     ../ui/components/p6_art.c
 )
 
-foreach(test_target IN ITEMS display_swipe_test screen_idle_test motion_screen_test heart_rate_screen_test)
+add_executable(stats_screen_test EXCLUDE_FROM_ALL
+    "${PROJECT_SOURCE_DIR}/tests/stats_screen_test.c"
+    ../ui/components/health_history.c
+    ../ui/components/p6_controls.c
+    ../ui/components/p6_art.c
+    ../ui/components/pager.c
+    ../ui/screens/stats_screen.c
+    ../services/statistics/statistics_service.c
+)
+
+foreach(test_target IN ITEMS display_swipe_test screen_idle_test motion_screen_test heart_rate_screen_test stats_screen_test)
     set_target_properties(${test_target} PROPERTIES
         C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"

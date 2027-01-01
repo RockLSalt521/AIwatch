@@ -17,4 +17,6 @@ lv_obj_t *p6_action(lv_obj_t *parent, lv_event_cb_t callback, void *context);
 
 void p6_back_button(lv_obj_t *screen, lv_event_cb_t callback, void *context);
 
+lv_obj_t *p6_step_arc(lv_obj_t *parent, int y, uint32_t color);
+
 #endif

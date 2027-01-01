@@ -60,3 +60,27 @@ void p6_back_button(lv_obj_t *screen, lv_event_cb_t callback, void *context)
     lv_obj_set_style_opa(back, LV_OPA_70, LV_STATE_PRESSED);
     lv_obj_add_event_cb(back, callback, LV_EVENT_SHORT_CLICKED, context);
 }
+
+lv_obj_t *p6_step_arc(lv_obj_t *parent, int y, uint32_t color)
+{
+    lv_obj_t *ring = lv_arc_create(parent);
+    lv_obj_remove_style_all(ring);
+    lv_obj_set_size(ring, 192, 192);
+    lv_obj_align(ring, LV_ALIGN_TOP_MID, 0, y);
+    lv_obj_set_clickable(ring, false);
+    lv_obj_set_scrollable(ring, false);
+    lv_obj_set_style_arc_width(ring, 12, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(ring, 12, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(ring, lv_color_hex(0x272b27), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ring, lv_color_hex(color), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(ring, true, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(ring, true, LV_PART_INDICATOR);
+    lv_obj_set_style_pad_all(ring, -3, LV_PART_KNOB);
+    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    lv_obj_set_style_bg_color(ring, lv_color_hex(0x111803), LV_PART_KNOB);
+    lv_arc_set_rotation(ring, 180);
+    lv_arc_set_bg_angles(ring, 0, 180);
+    lv_arc_set_range(ring, 0, 180);
+    lv_arc_set_value(ring, 0);
+    return ring;
+}
