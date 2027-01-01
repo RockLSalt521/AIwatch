@@ -2,10 +2,20 @@
 # 手工试跑。闹钟和倒计时无法跨进程保留，务必先确认没有重要任务。
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
-build=build/p62/cmake
+phase=p62
+count=7
+if [[ ${1:-} == --p63 ]]; then
+    phase=p63
+    count=${2:-7}
+    case "$count" in
+        7|15|30) ;;
+        *) echo "Usage: bash scripts/p63_try.sh [7|15|30]" >&2; exit 2 ;;
+    esac
+fi
+build=build/$phase/cmake
 unit=aiwatch-ui.service
 if [[ ! -x "$build/aiwatch_ui" || ! -x "$build/p62_demo" ]]; then
-    echo "请先运行 bash scripts/p62_check.sh" >&2
+    echo "请先运行 bash scripts/${phase}_check.sh" >&2
     exit 1
 fi
 require_service() {
@@ -16,6 +26,10 @@ require_service() {
     fi
 }
 require_service
+if [[ $phase == p63 ]]; then
+    echo "菜单共 $count 项。前 7 项为真实应用，额外 Demo 仅用于测试导航。"
+    echo "右上角轻点一次切换布局，星轨左右翻页，蜂窝和列表上下滚动。"
+fi
 echo "试跑会暂时停止开机服务，中断当前计时和闹钟。Ctrl+C 退出并恢复服务。"
 echo "示例库为 6420 / 8000 步、32 分钟，抬腕 ON，屏幕轴 -Z，15 秒熄屏。"
 sudo -v
@@ -39,6 +53,6 @@ if pgrep -x aiwatch_ui >/dev/null; then
     echo "仍有 UI 实例，取消试跑。" >&2
     exit 1
 fi
-sudo env AIWATCH_DB_PATH="$db" AIWATCH_TRUST_CLOCK=1 \
+sudo env AIWATCH_DB_PATH="$db" AIWATCH_TRUST_CLOCK=1 AIWATCH_MENU_PREVIEW_COUNT="$count" \
     AIWATCH_ASR_MODEL_DIR=/opt/aiwatch/models/vosk-model-small-cn-0.22 \
     "$build/aiwatch_ui"

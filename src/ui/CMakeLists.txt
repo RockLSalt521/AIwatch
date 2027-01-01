@@ -7,6 +7,7 @@ target_sources(aiwatch_ui PRIVATE
     components/pager.c
     screens/alarm_screen.c
     screens/apps_screen.c
+    screens/apps_layout.c
     screens/clock_screen.c
     screens/face_screen.c
     screens/focus_screen.c

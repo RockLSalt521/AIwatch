@@ -147,6 +147,28 @@ static bool ensure_statistics(sqlite3 *db, const char *path, bool existing)
         "COMMIT;", GOAL_DEFAULT);
 }
 
+/* 在 P3 快照之后再建独立表。旧程序仍可读写原 settings，回退不丢布局。 */
+static bool load_menu_layout(sqlite3 *db, struct watch_preferences *prefs)
+{
+    if (!execute(db, "CREATE TABLE IF NOT EXISTS menu_settings("
+                     " id INTEGER PRIMARY KEY CHECK(id=1),"
+                     " menu_layout INTEGER NOT NULL CHECK(menu_layout IN(0,1,2)))")) {
+        return false;
+    }
+    sqlite3_stmt *stmt = NULL;
+    const char *sql = "SELECT menu_layout FROM menu_settings WHERE id=1";
+    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    /* 首次使用、空行或未知编号均回到星轨，且不覆盖其他偏好。 */
+    prefs->menu_layout = 0;
+    if (rc == SQLITE_ROW && sqlite3_column_type(stmt, 0) == SQLITE_INTEGER) {
+        int64_t layout = sqlite3_column_int64(stmt, 0);
+        if (layout >= 0 && layout <= 2) prefs->menu_layout = (unsigned)layout;
+    }
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_ROW || rc == SQLITE_DONE;
+}
+
 struct sqlite3 *storage_open(const char *path, struct watch_preferences *prefs)
 {
     sqlite3 *db = NULL;
@@ -176,7 +198,7 @@ struct sqlite3 *storage_open(const char *path, struct watch_preferences *prefs)
         }
     }
     if (version == 1 && load_preferences(db, prefs) &&
-        ensure_statistics(db, path, existing)) {
+        ensure_statistics(db, path, existing) && load_menu_layout(db, prefs)) {
         return db;
     }
     fprintf(stderr, "Storage open failed (%s, schema %d): %s\n",
@@ -224,11 +246,19 @@ static bool save_event(sqlite3 *db, const struct storage_clock *clock,
     switch (event->kind) {
     case STORE_SETTINGS: {
         const struct watch_preferences *p = &event->prefs;
-        return execute(db,
+        if (!execute(db,
             "UPDATE settings SET timeout_seconds=%u,volume_percent=nullif(%d,-1),"
             " wrist_enabled=%d,screen_axis=%d,updated_at=nullif(%lld,0) WHERE id=1",
             p->timeout_seconds, p->volume_percent, (int)p->wrist.enabled,
-            (int)p->wrist.watch_normal, at) && sqlite3_changes(db) == 1;
+            (int)p->wrist.watch_normal, at) || sqlite3_changes(db) != 1) {
+            return false;
+        }
+        /* 非法编号不应阻塞同批次的设置和计步。普通调音量等操作不重写布局。 */
+        if (p->menu_layout > 2) return true;
+        return execute(db,
+            "INSERT INTO menu_settings(id,menu_layout) VALUES(1,%u)"
+            " ON CONFLICT(id) DO UPDATE SET menu_layout=excluded.menu_layout"
+            " WHERE menu_layout IS NOT excluded.menu_layout", p->menu_layout);
     }
     case STORE_GOAL:
         /* 仅修改当前日期和以后的默认值，过去的目标及达标标记保留。 */

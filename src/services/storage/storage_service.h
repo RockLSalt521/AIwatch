@@ -14,6 +14,7 @@ struct watch_preferences {
     unsigned timeout_seconds;
     int volume_percent;  /* -1 表示还没有读到过 USB 声卡。 */
     struct motion_wrist_config wrist;
+    unsigned menu_layout;  /* 0 星轨，1 蜂窝，2 列表。已保存的编号保持不变。 */
 };
 
 enum storage_kind { STORE_SETTINGS, STORE_STEPS, STORE_HEALTH, STORE_GOAL };

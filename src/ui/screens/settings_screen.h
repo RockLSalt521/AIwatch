@@ -25,12 +25,14 @@ struct settings_view {
     struct data_manager *storage;
     const char *volume_device;
     int volume_percent;
+    unsigned menu_layout;
     bool volume_ready;
     lv_obj_t *timeout_label;
     lv_obj_t *volume_label;
     struct settings_timeout_option options[SETTINGS_TIMEOUT_OPTION_COUNT];
 };
 
+void settings_screen_set_layout(void *context, unsigned layout);
 void settings_screen_poll_audio(struct settings_view *view);
 lv_obj_t *settings_screen_create(struct settings_view *view);
 

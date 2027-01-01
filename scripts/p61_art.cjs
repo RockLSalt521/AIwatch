@@ -45,8 +45,8 @@ function glyph(i,c,base){
  return disc(0,-9,2.6,c)+path('M-2 -2 H0 V10 M-3 10 H3',c,3.7)
 }
 const shapes = [];
-function svg(name,w,h,body,mask=false) {
-  shapes.push({ name, w, h, mask, svg:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w*4+'" height="'+h*4+'" viewBox="0 0 '+w+' '+h+'">'+body+'</svg>' });
+function svg(name,w,h,body,mask=false,target=shapes) {
+  target.push({ name, w, h, mask, svg:'<svg xmlns="http://www.w3.org/2000/svg" width="'+w*4+'" height="'+h*4+'" viewBox="0 0 '+w+' '+h+'">'+body+'</svg>' });
 }
 function symbol(i,size) {
   const bg=i===2?'#f4f6fc':colors[i], fg=[0,2,4].includes(i)?'#090b0c':'#ffffff';
@@ -104,6 +104,53 @@ for(const [key, label] of Object.entries(labels)){
   svg('NAME_'+key, 44, 24, '<g transform="translate(0 2) scale(1.23)">'+lines+'</g>');
 }
 
+// The switch shows the *next* layout. Match the 34 px back button and
+// place the prototype's 24-unit glyph in a 20 px box.
+function mode(name, body) {
+  svg('MODE_'+name,34,34,disc(17,17,16.8,'#252629')+
+    '<g transform="translate(7 7) scale('+(20/24)+')">'+body+'</g>');
+}
+const ring = [[12,3.3],[19.5,7.7],[19.5,16.3],[12,20.7],[4.5,16.3],[4.5,7.7]];
+const honey = [[8,5],[16,5],[4,12],[12,12],[20,12],[8,19],[16,19]];
+mode('RING',disc(12,12,3.75,'#fff')+ring.map(([x,y])=>disc(x,y,1.82,'#fff')).join(''));
+mode('HONEY',honey.map(([x,y])=>disc(x,y,2.8,'#fff')).join(''));
+mode('LIST',path('M9 5h12M9 12h12M9 19h12M3.5 5h.2M3.5 12h.2M3.5 19h.2','#fff',2.15));
+svg('CHEVRON',12,16,path('M3 2 L9 8 L3 14','#878b95',2.15));
+
+// Only menu previews need these eight sample apps. The device reuses the
+// same 46 px artwork for every occurrence of an icon in the long lists.
+const demoShapes = [];
+const ink = '#090b0c';
+const solid = (d,c='#fff')=>'<path fill="'+c+'" fill-rule="evenodd" d="'+d+'"/>';
+function demo(id,base,body) {
+  svg('DEMO_'+id,46,46,'<g transform="scale('+(46/60)+')">'+
+    disc(30,30,29.5,base)+body+'</g>',false,demoShapes);
+}
+demo(0,'#288dff', // 天气
+  disc(37,23,8.8,'#ffda36')+
+  solid('M19 43a7.5 7.5 0 0 1-1-14.9A10.5 10.5 0 0 1 38.6 30 6.6 6.6 0 1 1 41 43Z'));
+demo(1,'#ff3159', // 音乐
+  solid('M23 21q0-2 2-2.5l16-3.8q2-.5 2 1.5V38c0 6-12 8.6-12 2 0-3.2 3.3-5.6 8.4-5.9V23L26.6 26v14c0 6.8-12.6 9.1-12.6 2.1 0-3.6 4-5.8 9-6Z'));
+demo(2,'#ff6b26', // 日历
+  solid('M18 18H42Q46 18 46 22V41Q46 45 42 45H18Q14 45 14 41V22Q14 18 18 18')+
+  path('M22 15V22M38 15V22',ink,3.6)+path('M16 26H44','#ff6b26',2.5)+
+  [21,30,39].map(x=>disc(x,32,2.2,ink)+disc(x,39,2.2,x===30?'#ff4a35':ink)).join(''));
+demo(3,'#4ad9f5', // 指南针
+  path('M30 14a16 16 0 1 1 0 32 16 16 0 1 1 0-32',ink,3)+
+  solid('M38.5 18.5 35 33 25 27Z','#fa304c')+solid('M21.5 41.5 25 27 35 33Z',ink)+
+  disc(30,30,2.4,'#fff'));
+demo(4,'#ffbd1e', // 计算器
+  path('M15 21H27M21 15V27M34 21H46M16.5 34.5L25.5 43.5M25.5 34.5L16.5 43.5M34 36H46M34 43H46',ink,3.9));
+demo(5,'#ff405b', // 录音
+  path('M19 29a11 11 0 0 0 22 0M30 40V46M24 46H36','#fff',3.3)+
+  solid('M23.8 19a6.2 6.2 0 1 1 12.4 0v10a6.2 6.2 0 1 1-12.4 0Z'));
+demo(6,'#8055ff', // 助手
+  solid('M27 14C29 26 31 28 43 30 31 32 29 34 27 46 25 34 23 32 11 30 23 28 25 26 27 14Z')+
+  solid('M41 11Q42.5 18 49 19Q42.5 20 41 27Q39 20 33 19Q39 18 41 11Z','#89fbff')+
+  disc(40,42,2.8,'#89fbff'));
+demo(7,'#fcd034', // 提醒
+  solid('M30 13a3 3 0 0 1 3 3v1c8 2 8 9 8.5 15q.4 3 3.4 5.5Q47 41 43 41H17q-4 0-1.9-3.5 3-2.5 3.4-5.5C19 26 19 19 27 17v-1a3 3 0 0 1 3-3M25 43a5.2 5.2 0 0 0 10 0Z',ink));
+
 function horizon() {
   // Shape shared with the progress marker. The horizon starts at y=204 and ends at y=148.
   const data=Buffer.alloc(240*112*2);
@@ -130,7 +177,7 @@ async function build() {
       '    .data_size = sizeof art_'+key+', .data = art_'+key, '};');
   }
   add('HORIZON',240,112,'RGB565',2,horizon());
-  for(const a of shapes) {
+  async function writeImage(a) {
     const buf=await sharp(Buffer.from(a.svg)).resize(a.w,a.h).ensureAlpha().raw().toBuffer();
     if(a.mask){
       add(a.name,a.w,a.h,'A8',1,buf.filter((_,j)=>j%4===3));
@@ -139,9 +186,15 @@ async function build() {
       add(a.name,a.w,a.h,'ARGB8888',4,buf);
     }
   }
+  for(const a of shapes) await writeImage(a);
+  text.push('#ifdef AIWATCH_MENU_PREVIEW');
+  for(const a of demoShapes) await writeImage(a);
+  text.push('#endif');
   text.push('static const lv_image_dsc_t *const art[P6_ICON_COUNT] = {');
   for(const key of ['HORIZON',...shapes.map(s=>s.name)])text.push('    [P6_'+key+'] = &img_'+key+',');
-  text.push('};','');
+  text.push('#ifdef AIWATCH_MENU_PREVIEW');
+  for(const {name} of demoShapes)text.push('    [P6_'+name+'] = &img_'+name+',');
+  text.push('#endif','};','');
   fs.writeFileSync(out,text.join('\n'));
 }
 build().catch(err=>{console.error(err);process.exitCode=1});

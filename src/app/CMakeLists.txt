@@ -6,6 +6,11 @@ if(AIWATCH_PROFILE)
     target_compile_definitions(aiwatch_ui PRIVATE AIWATCH_PROFILE=1)
 endif()
 
+option(AIWATCH_MENU_PREVIEW "Enable optional sample entries in the isolated P6.3 UI" OFF)
+if(AIWATCH_MENU_PREVIEW)
+    target_compile_definitions(aiwatch_ui PRIVATE AIWATCH_MENU_PREVIEW=1)
+endif()
+
 target_sources(aiwatch_ui PRIVATE
     app.c
     data_manager.c
@@ -28,11 +33,13 @@ add_executable(display_swipe_test EXCLUDE_FROM_ALL
     display_port.c
     ../ui/components/p6_art.c
     ../ui/screens/apps_screen.c
+    ../ui/screens/apps_layout.c
     ../ui/screens/stats_screen.c
     ../ui/components/clock_controls.c
     ../ui/components/pager.c
     ../services/statistics/statistics_service.c
 )
+target_compile_definitions(display_swipe_test PRIVATE AIWATCH_MENU_PREVIEW=1)
 add_executable(screen_idle_test EXCLUDE_FROM_ALL
     "${PROJECT_SOURCE_DIR}/tests/screen_idle_test.c"
     display_port.c

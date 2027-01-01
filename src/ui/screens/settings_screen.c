@@ -13,7 +13,16 @@ static void save_preferences(struct settings_view *view)
         .timeout_seconds = view->idle->timeout_seconds,
         .volume_percent = view->volume_percent,
         .wrist = view->wrist,
+        .menu_layout = view->menu_layout,
     });
+}
+
+void settings_screen_set_layout(void *context, unsigned layout)
+{
+    struct settings_view *view = context;
+    if (view->menu_layout == layout) return;
+    view->menu_layout = layout;
+    save_preferences(view);
 }
 
 static void update_timeout_label(struct settings_view *view)

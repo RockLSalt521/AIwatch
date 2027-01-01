@@ -19,6 +19,15 @@ static lv_display_t *display;
 static lv_obj_t *title_ref;
 static uint16_t panel[LCD_HEIGHT][LCD_WIDTH];
 static unsigned frames, chunks, pixels, open_chunks;
+static struct { unsigned current, calls; } layouts;
+
+static void layout_changed(void *context, unsigned layout)
+{
+    CHECK(context == &layouts);
+    CHECK(layout == (layouts.current + 1) % 3);
+    layouts.current = layout;
+    ++layouts.calls;
+}
 
 struct storage_snapshot data_manager_read(struct data_manager *storage)
 {
@@ -227,6 +236,165 @@ static unsigned check_opening(lv_obj_t *home, lv_obj_t *apps)
     return settled;
 }
 
+/* 等动作结束后，菜单静置不应再触发 LVGL 刷新或写屏。 */
+static unsigned still_menu(lv_obj_t *apps)
+{
+    advance(300);
+    CHECK(lv_screen_active() == apps && !open_chunks);
+    unsigned before = frames;
+    advance(400);
+    CHECK(frames == before && !open_chunks);
+    return image();
+}
+
+static void next_layout(lv_obj_t *apps)
+{
+    unsigned calls = layouts.calls;
+    press(211, 28, 70);
+    CHECK(layouts.calls == calls);
+    release_for(60);
+    CHECK(lv_screen_active() == apps && layouts.calls == calls + 1);
+}
+
+static void drag_menu(lv_obj_t *apps, int x, int y, int end_x, int end_y)
+{
+    unsigned calls = layouts.calls;
+    for (int i = 0; i <= 10; ++i) {
+        press(x + (end_x - x) * i / 10, y + (end_y - y) * i / 10, 25);
+    }
+    release_for(600);
+    CHECK(lv_screen_active() == apps && layouts.calls == calls);
+}
+
+static void check_picker(lv_obj_t *apps, unsigned ring)
+{
+    CHECK(!layouts.calls);
+    press(211, 28, 800);
+    release_for(200);
+    CHECK(!layouts.calls && image() == ring);
+    press(211, 28, 80);
+    press(172, 28, 80);
+    press(211, 28, 80);
+    release_for(200);
+    CHECK(!layouts.calls && image() == ring);
+    /* 不等前一次过渡结束就继续点，仍应逐次切换，无需选择页。 */
+    for (int i = 0; i < 3; ++i) next_layout(apps);
+    CHECK(still_menu(apps) == ring && layouts.current == 0);
+}
+
+static void check_route(lv_obj_t *apps, int x, int y, lv_obj_t *target)
+{
+    unsigned before = image();
+    press(x, y, 90);
+    release_for(300);
+    CHECK(lv_screen_active() == target);
+    if (target == stats.screen) tap(48, 26);
+    else tap(120, 234);
+    advance(220);
+    CHECK(lv_screen_active() == apps && image() == before);
+}
+
+static void check_layouts(lv_obj_t *apps, lv_obj_t *const routes[7], unsigned ring)
+{
+    check_picker(apps, ring);
+    next_layout(apps);
+    unsigned honey = still_menu(apps);
+    CHECK(honey != ring);
+    /* 对照列表顺序，逐个确认蜂窝 2、3、2 排布的实际去向。 */
+    const lv_point_t centers[] = {
+        {120, 159}, {156, 96}, {192, 159}, {156, 222},
+        {84, 222}, {48, 159}, {84, 96},
+    };
+    for (int i = 0; i < 7; ++i)
+        check_route(apps, centers[i].x, centers[i].y, routes[i]);
+    drag_menu(apps, 120, 159, 120, 72);
+    CHECK(image() == honey);
+
+    next_layout(apps);
+    unsigned top = still_menu(apps);
+    CHECK(top != honey && top != ring);
+    for (int i = 0; i < 4; ++i) check_route(apps, 120, 84 + 54 * i, routes[i]);
+    drag_menu(apps, 120, 138, 205, 138);
+    CHECK(image() == top);
+    drag_menu(apps, 120, 246, 120, 58);
+    unsigned bottom = still_menu(apps);
+    CHECK(bottom != top);
+    for (int i = 4; i < 7; ++i) check_route(apps, 120, 84 + 54 * i - 162, routes[i]);
+    next_layout(apps);
+    CHECK(still_menu(apps) == ring);
+    next_layout(apps);
+    CHECK(still_menu(apps) == honey);
+    next_layout(apps);
+    CHECK(still_menu(apps) == bottom);
+    drag_menu(apps, 120, 84, 120, 266);
+    CHECK(still_menu(apps) == top);
+    next_layout(apps);
+    CHECK(still_menu(apps) == ring && layouts.calls == 9);
+}
+
+/* 不读取菜单内部的页码、滚动偏移或预览编号。由实际显示和返回位置验证末项。 */
+static unsigned preview(lv_obj_t *apps, lv_obj_t *home, int x, int y)
+{
+    unsigned menu = image();
+    press(x, y, 90);
+    release_for(300);
+    lv_obj_t *screen = lv_screen_active();
+    CHECK(screen != apps && screen != home && screen != stats.screen);
+    unsigned detail = image();
+    CHECK(detail != menu);
+    tap(120, 234);
+    CHECK(still_menu(apps) == menu);
+    return detail;
+}
+
+static unsigned scroll_bottom(lv_obj_t *apps)
+{
+    unsigned top = image(), last = top;
+    /* 最长为 30 行列表，允许惯性和边界回弹，连续两次画面相同时检查末项。 */
+    for (int i = 0; i < 12; ++i) {
+        drag_menu(apps, 120, 246, 120, 58);
+        unsigned current = image();
+        if (current == last) break;
+        last = current;
+    }
+    CHECK(last != top && still_menu(apps) == last);
+    return last;
+}
+
+static void check_extended(lv_obj_t *home, lv_obj_t *apps, int count)
+{
+    tap(118, 130);
+    unsigned ring[5] = { still_menu(apps) };
+    int last = (count - 1) / 7;
+    for (int i = 1; i <= last; ++i) {
+        drag_menu(apps, 190, 114, 30, 114);
+        ring[i] = image();
+        for (int j = 0; j < i; ++j) CHECK(ring[i] != ring[j]);
+    }
+    drag_menu(apps, 190, 114, 30, 114);
+    CHECK(image() == ring[last]);
+    unsigned detail = preview(apps, home, 120, count == 15 ? 140 : 76);
+    next_layout(apps);
+    still_menu(apps);
+    unsigned honey = scroll_bottom(apps);
+    CHECK(preview(apps, home, 192, 246) == detail);
+    next_layout(apps);
+    still_menu(apps);
+    unsigned list = scroll_bottom(apps);
+    CHECK(preview(apps, home, 120, 246) == detail);
+
+    next_layout(apps);
+    CHECK(still_menu(apps) == ring[last]);
+    for (int i = last - 1; i >= 0; --i) {
+        drag_menu(apps, 50, 114, 210, 114);
+        CHECK(image() == ring[i]);
+    }
+    next_layout(apps);
+    CHECK(still_menu(apps) == honey);
+    next_layout(apps);
+    CHECK(still_menu(apps) == list && layouts.calls == 5);
+}
+
 static void swipe_stats(int dir, int page)
 {
     frames = chunks = pixels = 0;
@@ -244,8 +412,14 @@ static void swipe_stats(int dir, int page)
     if (page == 2) CHECK(!strcmp(lv_label_get_text(stats.bpm[0]), "77"));
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "7") &&
+                     strcmp(argv[1], "15") && strcmp(argv[1], "30"))) {
+        fprintf(stderr, "Usage: %s [7|15|30]\n", argv[0]);
+        return 2;
+    }
+    int count = argc == 2 ? atoi(argv[1]) : 7;
     lv_init();
     lv_tick_set_cb(now);
     struct display_port port = { .lcd_fd = -1 };
@@ -264,7 +438,10 @@ int main(void)
     lv_obj_t *health = lv_obj_create(NULL), *motion = lv_obj_create(NULL);
     stats_screen_create(&stats, lv_display_get_layer_top(display));
     lv_obj_t *apps = apps_screen_connect(home, info, settings, clock_page, voice,
-                                         health, motion, stats.screen);
+                                         health, motion, stats.screen, &(struct apps_config){
+        .initial_layout = 0, .on_layout = layout_changed, .context = &layouts,
+        .preview_count = (unsigned)count,
+    });
     CHECK(apps && apps != home && apps != stats.screen);
     advance(150);
     CHECK(pixels == LCD_WIDTH * LCD_HEIGHT);
@@ -272,6 +449,13 @@ int main(void)
     lv_obj_invalidate(home);
     advance(100);
     CHECK(!pixels && !chunks && !open_chunks);
+    if (count != 7) {
+        lv_timer_set_period(lv_indev_get_read_timer(pointer), 20);
+        check_extended(home, apps, count);
+        lv_deinit();
+        printf("[PASS] %d apps, ring pages, scroll bounds, last preview, layout memory\n", count);
+        return 0;
+    }
     unsigned menu = check_opening(home, apps);
     const struct { int x, y; enum p6_icon name; lv_obj_t *screen; } entries[] = {
         {120, 155, P6_NAME_RUN, motion}, {120, 73, P6_NAME_CLOCK, clock_page},
@@ -320,8 +504,10 @@ int main(void)
     CHECK(image() == today);
     tap(48, 26);
     CHECK(lv_screen_active() == apps && image() == menu);
+    lv_obj_t *routes[] = { motion, clock_page, health, voice, settings, info, stats.screen };
+    check_layouts(apps, routes, menu);
     close_menu(home, apps);
     lv_deinit();
-    puts("[PASS] Apps opening, press feedback, touch guards, seven routes, Info slide, fold and Stats swipes");
+    puts("[PASS] Three layouts, seven routes, layout memory, touch guards, Info slide, fold and Stats swipes");
     return 0;
 }

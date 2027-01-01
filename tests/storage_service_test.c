@@ -34,6 +34,7 @@ static void check_dates_and_health(const char *path)
     sqlite3 *db = storage_open(path, &prefs);
     CHECK(db && prefs.timeout_seconds == 30 && prefs.volume_percent == -1);
     CHECK(prefs.wrist.enabled && prefs.wrist.watch_normal == MOTION_AXIS_POS_Z);
+    CHECK(prefs.menu_layout == 0);
     CHECK(scalar(db, "SELECT length(device_id) FROM settings") == 32);
 
     /* 在固定时区模拟本地午夜，无需修改系统时间。 */
@@ -109,6 +110,7 @@ static void check_restart(const char *path)
     prefs.wrist.enabled = false;
     prefs.wrist.watch_normal = MOTION_AXIS_NEG_X;
     prefs.volume_percent = 0;
+    prefs.menu_layout = 1;
     data_manager_settings(data, prefs);
     CHECK(!data_manager_goal(data, 501));
     CHECK(data_manager_goal(data, 5500));
@@ -124,6 +126,11 @@ static void check_restart(const char *path)
     data = data_manager_start(&prefs);
     CHECK(data && prefs.timeout_seconds == 60 && prefs.volume_percent == 0);
     CHECK(!prefs.wrist.enabled && prefs.wrist.watch_normal == MOTION_AXIS_NEG_X);
+    CHECK(prefs.menu_layout == 1);
+    prefs.menu_layout = 0;
+    data_manager_settings(data, prefs);
+    prefs.menu_layout = 2;
+    data_manager_settings(data, prefs);
     CHECK(data_manager_read(data).records == 3);
     data_manager_health(data, 1, 68, 0);
     CHECK(data_manager_read(data).week[STATS_TODAY].goal == 5500);
@@ -132,9 +139,63 @@ static void check_restart(const char *path)
 
     sqlite3 *db = storage_open(path, &prefs);
     CHECK(db && scalar(db, "SELECT count(*) FROM health_records") == 4);
+    CHECK(prefs.menu_layout == 2);
     CHECK(scalar(db, "SELECT spo2 FROM health_records WHERE bpm=76") == 98);
     CHECK(scalar(db, "SELECT sum(steps) FROM daily_activity") == 44);
     CHECK(scalar(db, "SELECT sum(active_ms) FROM stats_day") == 850 + 3120 + 1090 + 2040 + 930);
+    storage_close(db);
+}
+
+static void check_menu_layout(const char *path)
+{
+    struct watch_preferences prefs;
+    sqlite3 *db = storage_open(path, &prefs);
+    CHECK(db && prefs.menu_layout == 2);
+    CHECK(scalar(db, "PRAGMA user_version") == 1);
+    CHECK(scalar(db, "SELECT count(*) FROM pragma_table_info('settings')") == 7);
+    /* 回退到不认识布局的旧程序后，新版仍能恢复布局和旧程序改过的设置。 */
+    CHECK(sqlite3_exec(db, "UPDATE settings SET timeout_seconds=15 WHERE id=1",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    storage_close(db);
+    db = storage_open(path, &prefs);
+    CHECK(db && prefs.menu_layout == 2 && prefs.timeout_seconds == 15);
+    CHECK(prefs.volume_percent == 0 && !prefs.wrist.enabled);
+
+    const struct storage_clock clock = {0};
+    struct storage_snapshot snap = { .today = 99 };
+    struct storage_event change = { .kind = STORE_SETTINGS, .prefs = prefs };
+    change.prefs.menu_layout = 0;
+    change.prefs.timeout_seconds = 60;
+    /* 仅在测试连接上模拟布局写入失败，检查两张表和快照均未部分更新。 */
+    CHECK(sqlite3_exec(db, "CREATE TEMP TRIGGER reject_layout BEFORE UPDATE ON menu_settings"
+                       " BEGIN SELECT RAISE(ABORT,'expected test: menu layout rollback'); END;",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    CHECK(!storage_flush(db, &clock, &change, 1, false, 0, &snap));
+    CHECK(sqlite3_exec(db, "DROP TRIGGER reject_layout", NULL, NULL, NULL) == SQLITE_OK);
+    CHECK(snap.today == 99 && scalar(db, "SELECT timeout_seconds FROM settings") == 15);
+    CHECK(scalar(db, "SELECT menu_layout FROM menu_settings") == 2);
+    change.prefs.menu_layout = 99;
+    CHECK(storage_flush(db, &clock, &change, 1, false, 0, &snap));
+    CHECK(scalar(db, "SELECT timeout_seconds FROM settings") == 60);
+    CHECK(scalar(db, "SELECT menu_layout FROM menu_settings") == 2);
+    change.prefs.menu_layout = 0;
+    CHECK(storage_flush(db, &clock, &change, 1, false, 0, &snap));
+    CHECK(scalar(db, "SELECT menu_layout FROM menu_settings") == 0);
+    /* 模拟未知布局值和没有布局表的 P6.2 数据库。 */
+    CHECK(sqlite3_exec(db, "PRAGMA ignore_check_constraints=ON;"
+                       "UPDATE menu_settings SET menu_layout=4294967297;",
+                       NULL, NULL, NULL) == SQLITE_OK);
+    storage_close(db);
+    db = storage_open(path, &prefs);
+    CHECK(db && prefs.menu_layout == 0 && prefs.timeout_seconds == 60);
+    CHECK(sqlite3_exec(db, "DROP TABLE menu_settings", NULL, NULL, NULL) == SQLITE_OK);
+    storage_close(db);
+    prefs.menu_layout = 2;
+    db = storage_open(path, &prefs);
+    CHECK(db && prefs.menu_layout == 0 && prefs.wrist.watch_normal == MOTION_AXIS_NEG_X);
+    CHECK(scalar(db, "SELECT goal FROM stats_settings") == 5500);
+    CHECK(scalar(db, "SELECT count(*) FROM health_records") == 4);
+    CHECK(scalar(db, "SELECT sum(steps) FROM daily_activity") == 44);
     storage_close(db);
 }
 
@@ -188,10 +249,12 @@ static void check_upgrade(const char *path)
     sqlite3 *db = storage_open(path, &prefs);
     CHECK(db);
     CHECK(sqlite3_exec(db, "DROP TABLE stats_day; DROP TABLE stats_pending;"
-                       " DROP TABLE stats_settings;", NULL, NULL, NULL) == SQLITE_OK);
+                       " DROP TABLE stats_settings; DROP TABLE menu_settings;",
+                       NULL, NULL, NULL) == SQLITE_OK);
     storage_close(db);
     db = storage_open(path, &prefs);
     CHECK(db && prefs.timeout_seconds == 60 && scalar(db, "PRAGMA user_version") == 1);
+    CHECK(prefs.menu_layout == 0);
     CHECK(scalar(db, "SELECT count(*) FROM health_records") == 4);
     CHECK(scalar(db, "SELECT sum(steps) FROM daily_activity") == 44);
     CHECK(sqlite3_exec(db, "INSERT INTO daily_activity VALUES('2001-01-01',6,1);"
@@ -208,6 +271,7 @@ static void check_upgrade(const char *path)
     CHECK(sqlite3_open_v2(files.gl_pathv[0], &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK);
     CHECK(scalar(db, "SELECT sum(steps) FROM daily_activity") == 44);
     CHECK(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='stats_day'") == 0);
+    CHECK(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='menu_settings'") == 0);
     storage_close(db);
     CHECK(unlink(files.gl_pathv[0]) == 0);
     globfree(&files);
@@ -223,6 +287,8 @@ int main(void)
     tzset();
     check_dates_and_health(path);
     check_restart(path);
+    check_menu_layout(path);
+    puts("[PASS] Menu layouts: restart, rollback, legacy settings, fallback");
     check_statistics();
     check_upgrade(path);
     puts("[PASS] Stats: backup, goals, active time, week, history");

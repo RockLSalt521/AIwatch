@@ -5,11 +5,15 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 case "${1:-}" in
     "")    build=build/p61/cmake; version=P6.1 ;;
     --p62) build=build/p62/cmake; version=P6.2 ;;
-    *) echo "Usage: bash scripts/p61_check.sh [--p62]" >&2; exit 2 ;;
+    --p63) build=build/p63/cmake; version=P6.3 ;;
+    *) echo "Usage: bash scripts/p61_check.sh [--p62|--p63]" >&2; exit 2 ;;
 esac
 lvgl="$PWD/build/cmake-debug/_deps/lvgl-src"
 config=(-DCMAKE_BUILD_TYPE=Debug -DAIWATCH_PROFILE=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
         "-DAIWATCH_VOSK_DIR:PATH=${AIWATCH_VOSK_DIR:-/opt/aiwatch/vosk-0.3.45}")
+if [[ $version == P6.3 ]]; then
+    config+=(-DAIWATCH_MENU_PREVIEW=ON)
+fi
 if [[ -f "$lvgl/CMakeLists.txt" ]]; then
     config+=("-DFETCHCONTENT_SOURCE_DIR_LVGL:PATH=$lvgl")
 fi
@@ -18,7 +22,7 @@ echo "[1/3] 配置并构建独立的 $version 调试目录"
 cmake -S . -B "$build" "${config[@]}"
 cmake --build "$build" --parallel 2 --target aiwatch_ui screen_idle_test \
     display_swipe_test storage_test system_test
-if [[ $version == P6.2 ]]; then
+if [[ $version != P6.1 ]]; then
     cmake --build "$build" --parallel 2 --target p62_demo
     "$build/p62_demo"
 fi
@@ -26,6 +30,10 @@ fi
 echo "[2/3] 检查追光表盘、星轨菜单、熄屏、唤醒、Stats 翻页、存储、系统监控与运动"
 "$build/screen_idle_test"
 "$build/display_swipe_test"
+if [[ $version == P6.3 ]]; then
+    "$build/display_swipe_test" 15
+    "$build/display_swipe_test" 30
+fi
 "$build/storage_test"
 "$build/system_test"
 cc -std=c17 -Wall -Wextra -Isrc tests/motion_service_test.c \

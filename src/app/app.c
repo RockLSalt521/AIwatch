@@ -261,6 +261,7 @@ static int run_ui(int lcd_fd)
     struct data_manager *storage = data_manager_start(&prefs);
     idle.timeout_seconds = prefs.timeout_seconds;
     settings.wrist = prefs.wrist;
+    settings.menu_layout = prefs.menu_layout;
     settings.volume_percent = prefs.volume_percent;
     settings.storage = storage;
     motion.storage = storage;
@@ -352,8 +353,18 @@ static int run_ui(int lcd_fd)
         lv_obj_t *stopwatch_screen = stopwatch_screen_create(&stopwatch_view);
         lv_obj_t *clock_screen = clock_screen_create(&clock_view, alarm_screen, timer_screen,
                                                      focus_screen, stopwatch_screen);
+        struct apps_config menu = {
+            .initial_layout = settings.menu_layout,
+            .on_layout = settings_screen_set_layout,
+            .context = &settings,
+        };
+#ifdef AIWATCH_MENU_PREVIEW
+        const char *samples = getenv("AIWATCH_MENU_PREVIEW_COUNT");
+        if (samples && strcmp(samples, "15") == 0) menu.preview_count = 15;
+        if (samples && strcmp(samples, "30") == 0) menu.preview_count = 30;
+#endif
         lv_obj_t *apps = apps_screen_connect(screen, info_screen, settings_screen,
-            clock_screen, voice_screen, heart_rate_screen, motion_screen, stats_screen);
+            clock_screen, voice_screen, heart_rate_screen, motion_screen, stats_screen, &menu);
         if (!apps) {
             fputs("Could not create Apps menu\n", stderr);
             display_state.failed = true;
