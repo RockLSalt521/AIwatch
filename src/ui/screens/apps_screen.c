@@ -542,7 +542,8 @@ lv_obj_t *apps_screen_connect(lv_obj_t *home, lv_obj_t *info,
 
     lv_obj_add_event_cb(info, reset_info, LV_EVENT_SCREEN_UNLOAD_START, NULL);
     for (int i = 0; i < APP_COUNT; ++i) {
-        if (i != STATS)
+        /* 运动页自带分层返回，底部留给详情和本次清零。 */
+        if (i != STATS && i != RUN)
             add_navigation_button(m->entries[i].page, apps, i == INFO ? leave_info : switch_screen);
     }
 

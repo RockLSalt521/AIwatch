@@ -11,6 +11,8 @@ if [[ ${1:-} == --p63 ]]; then
         7|15|30) ;;
         *) echo "Usage: bash scripts/p63_try.sh [7|15|30]" >&2; exit 2 ;;
     esac
+elif [[ ${1:-} == --p641 ]]; then
+    phase=p641
 fi
 build=build/$phase/cmake
 unit=aiwatch-ui.service
@@ -29,6 +31,8 @@ require_service
 if [[ $phase == p63 ]]; then
     echo "菜单共 $count 项。前 7 项为真实应用，额外 Demo 仅用于测试导航。"
     echo "右上角轻点一次切换布局，星轨左右翻页，蜂窝和列表上下滚动。"
+elif [[ $phase == p641 ]]; then
+    echo "进入运动，检查步数进度、活动时间、本次步数和运动详情。清零本次步数后，今日累计应保留。"
 fi
 echo "试跑会暂时停止开机服务，中断当前计时和闹钟。Ctrl+C 退出并恢复服务。"
 echo "示例库为 6420 / 8000 步、32 分钟，抬腕 ON，屏幕轴 -Z，15 秒熄屏。"

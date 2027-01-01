@@ -1,8 +1,10 @@
 /* 虚拟时钟验证菜单导航、翻页吸附、分块和最终像素，不用于计算实机帧率。 */
 #include "app/display_port.h"
 #include "lcd.h"
+#include "services/time/time_service.h"
 #include "ui/components/p6_art.h"
 #include "ui/screens/apps_screen.h"
+#include "ui/screens/motion_screen.h"
 #include "ui/screens/stats_screen.h"
 
 #include <stdio.h>
@@ -15,6 +17,8 @@
 static uint32_t tick = 1;
 static lv_indev_data_t finger;
 static struct stats_screen_view stats;
+static struct motion_screen_view motion_view;
+static lv_obj_t *motion;
 static lv_display_t *display;
 static lv_obj_t *title_ref;
 static uint16_t panel[LCD_HEIGHT][LCD_WIDTH];
@@ -27,6 +31,13 @@ static void layout_changed(void *context, unsigned layout)
     CHECK(layout == (layouts.current + 1) % 3);
     layouts.current = layout;
     ++layouts.calls;
+}
+
+/* 与下面的七天样本同步，保证每次进运动页都会绘制有进度的圆弧。 */
+bool time_service_read_local(struct tm *local)
+{
+    *local = (struct tm){ .tm_year = 126, .tm_mon = 11, .tm_mday = 26, .tm_hour = 10 };
+    return true;
 }
 
 struct storage_snapshot data_manager_read(struct data_manager *storage)
@@ -288,7 +299,8 @@ static void check_route(lv_obj_t *apps, int x, int y, lv_obj_t *target)
     press(x, y, 90);
     release_for(300);
     CHECK(lv_screen_active() == target);
-    if (target == stats.screen) tap(48, 26);
+    if (target == motion) tap(29, 28);
+    else if (target == stats.screen) tap(48, 26);
     else tap(120, 234);
     advance(220);
     CHECK(lv_screen_active() == apps && image() == before);
@@ -435,7 +447,8 @@ int main(int argc, char **argv)
     lv_obj_set_hidden(title_ref, true);
     lv_obj_t *info = lv_obj_create(NULL), *settings = lv_obj_create(NULL);
     lv_obj_t *clock_page = lv_obj_create(NULL), *voice = lv_obj_create(NULL);
-    lv_obj_t *health = lv_obj_create(NULL), *motion = lv_obj_create(NULL);
+    lv_obj_t *health = lv_obj_create(NULL);
+    motion = motion_screen_create(&motion_view, NULL, NULL);
     stats_screen_create(&stats, lv_display_get_layer_top(display));
     lv_obj_t *apps = apps_screen_connect(home, info, settings, clock_page, voice,
                                          health, motion, stats.screen, &(struct apps_config){
@@ -443,6 +456,7 @@ int main(int argc, char **argv)
         .preview_count = (unsigned)count,
     });
     CHECK(apps && apps != home && apps != stats.screen);
+    motion_view.menu = apps;
     advance(150);
     CHECK(pixels == LCD_WIDTH * LCD_HEIGHT);
     pixels = chunks = 0;
@@ -466,7 +480,13 @@ int main(int argc, char **argv)
         press_icon(apps, entries[i].x, entries[i].y, entries[i].name);
         release_for(100);
         CHECK(lv_screen_active() == entries[i].screen);
-        tap(120, 234);
+        if (entries[i].screen == motion) {
+            tap(120, 244);
+            CHECK(lv_screen_active() == motion && motion_view.in_details);
+            tap(29, 28);
+            CHECK(lv_screen_active() == motion && !motion_view.in_details);
+            tap(29, 28);
+        } else tap(120, 234);
         /* 从应用返回后，100 ms 内应已恢复完整菜单，不重播展开。 */
         CHECK(lv_screen_active() == apps && image() == menu);
     }

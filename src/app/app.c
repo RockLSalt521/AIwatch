@@ -200,9 +200,9 @@ static uint32_t monotonic_ms(void)
                       (uint64_t)now.tv_nsec / 1000000u);
 }
 
-static void reset_motion_steps(lv_event_t *event)
+static void reset_motion_steps(void *context)
 {
-    motion_monitor_reset_steps(lv_event_get_user_data(event));
+    motion_monitor_reset_steps(context);
 }
 
 static int run_ui(int lcd_fd)
@@ -295,7 +295,7 @@ static int run_ui(int lcd_fd)
     lv_obj_t *health_motion_hint = NULL;
     bool health_motion_shown = false;
     uint32_t wrist_wakes = 0;
-    struct motion_screen_view motion_view = {0};
+    struct motion_screen_view motion_view = { .storage = storage };
     struct motion_snapshot movement = {0};
     lv_obj_t *motion_screen = NULL;
     uint32_t motion_polled_at = 0;
@@ -369,6 +369,7 @@ static int run_ui(int lcd_fd)
             fputs("Could not create Apps menu\n", stderr);
             display_state.failed = true;
         }
+        motion_view.menu = apps;
         touch.apps = apps;
         touch.stats = stats.screen;
 #ifdef AIWATCH_PROFILE
@@ -429,10 +430,8 @@ static int run_ui(int lcd_fd)
                 }
             }
             if (motion_visible) {
-                const struct storage_snapshot saved = data_manager_read(storage);
                 motion_screen_update(&motion_view, motion_available ? &movement : NULL,
-                                     wrist_wakes, saved.today,
-                                     saved.today < 0 && saved.records >= 0);
+                                     wrist_wakes);
             }
         }
         was_motion_visible = motion_visible;
@@ -619,6 +618,11 @@ static int run_ui(int lcd_fd)
         if (display_state.failed) break;
         const bool was_lit = idle.backlight_on;
         lvgl_loop_step(display, &idle, touch_available, active == screen);
+        if (was_lit && !idle.backlight_on && motion_screen != NULL &&
+            lv_display_get_screen_active(display) == motion_screen) {
+            motion_screen_suspend(&motion_view);
+            was_motion_visible = false;
+        }
         if (motion.wrist_debug && was_lit && !idle.backlight_on) {
             fprintf(stderr, "[WRIST] screen=OFF\n");
         }

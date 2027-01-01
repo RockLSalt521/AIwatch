@@ -34,6 +34,7 @@ add_executable(display_swipe_test EXCLUDE_FROM_ALL
     ../ui/components/p6_art.c
     ../ui/screens/apps_screen.c
     ../ui/screens/apps_layout.c
+    ../ui/screens/motion_screen.c
     ../ui/screens/stats_screen.c
     ../ui/components/clock_controls.c
     ../ui/components/pager.c
@@ -48,7 +49,13 @@ add_executable(screen_idle_test EXCLUDE_FROM_ALL
     ../ui/screens/watchface.c
 )
 
-foreach(test_target IN ITEMS display_swipe_test screen_idle_test)
+add_executable(motion_screen_test EXCLUDE_FROM_ALL
+    "${PROJECT_SOURCE_DIR}/tests/motion_screen_test.c"
+    ../ui/screens/motion_screen.c
+    ../ui/components/p6_art.c
+)
+
+foreach(test_target IN ITEMS display_swipe_test screen_idle_test motion_screen_test)
     set_target_properties(${test_target} PROPERTIES
         C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
         RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
