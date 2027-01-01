@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# P6.1 本地构建和离屏回归。无需 sudo，不运行硬件界面，不改变开机服务。
+# P6 本地构建和离屏回归。无需 sudo，不运行硬件界面，不改变开机服务。
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
-build=build/p61/cmake
+case "${1:-}" in
+    "")    build=build/p61/cmake; version=P6.1 ;;
+    --p62) build=build/p62/cmake; version=P6.2 ;;
+    *) echo "Usage: bash scripts/p61_check.sh [--p62]" >&2; exit 2 ;;
+esac
 lvgl="$PWD/build/cmake-debug/_deps/lvgl-src"
 config=(-DCMAKE_BUILD_TYPE=Debug -DAIWATCH_PROFILE=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
         "-DAIWATCH_VOSK_DIR:PATH=${AIWATCH_VOSK_DIR:-/opt/aiwatch/vosk-0.3.45}")
@@ -10,10 +14,14 @@ if [[ -f "$lvgl/CMakeLists.txt" ]]; then
     config+=("-DFETCHCONTENT_SOURCE_DIR_LVGL:PATH=$lvgl")
 fi
 
-echo "[1/3] 配置并构建独立的 P6.1 调试目录"
+echo "[1/3] 配置并构建独立的 $version 调试目录"
 cmake -S . -B "$build" "${config[@]}"
 cmake --build "$build" --parallel 2 --target aiwatch_ui screen_idle_test \
     display_swipe_test storage_test system_test
+if [[ $version == P6.2 ]]; then
+    cmake --build "$build" --parallel 2 --target p62_demo
+    "$build/p62_demo"
+fi
 
 echo "[2/3] 检查追光表盘、星轨菜单、熄屏、唤醒、Stats 翻页、存储、系统监控与运动"
 "$build/screen_idle_test"
@@ -27,4 +35,4 @@ cc -std=c17 -Wall -Wextra -Isrc tests/motion_service_test.c \
 echo "[3/3] 检查采样脚本"
 python3 -B tests/p52_report_test.py
 python3 -B tests/p53_threads_test.py
-echo "[PASS] P6.1 build and offline checks"
+echo "[PASS] $version build and offline checks"

@@ -395,6 +395,7 @@ static int run_ui(int lcd_fd)
             settings_screen_poll_audio(&settings);
         }
 
+        bool woke_by_wrist = false;
         const bool on_motion = motion_screen != NULL &&
             lv_display_get_screen_active(display) == motion_screen;
         bool motion_visible = on_motion && screen_idle_visible(&idle);
@@ -408,6 +409,7 @@ static int run_ui(int lcd_fd)
                         motion_available ? "OK" : "INVALID");
             }
             if (movement.wrist_raise && !screen_idle_visible(&idle)) {
+                woke_by_wrist = true;
                 screen_idle_request_wake(&idle, display);
                 motion_visible = on_motion;
                 /* 只统计由抬腕触发的熄屏到亮屏，不含触摸和闹钟。 */
@@ -565,7 +567,13 @@ static int run_ui(int lcd_fd)
         /* 计时和绘制分开，熄屏或响铃覆盖期间不重绘秒表和时钟首页。 */
         lv_obj_t *active = lv_display_get_screen_active(display);
         bool show_clock = touch_available && screen_idle_visible(&idle) && !alarm_ringing;
-        watchface_set_visible(&watch, screen_idle_visible(&idle) && active == screen);
+        const bool show_watch = screen_idle_visible(&idle) && active == screen;
+        /* 只对本轮由抬腕唤醒的表盘播放一次，不把触摸、提醒或普通返回当作抬腕。 */
+        if (woke_by_wrist && show_watch && !alarm_ringing && !completion_notice.visible &&
+            !face_playing) {
+            watchface_wrist_wake(&watch);
+        }
+        watchface_set_visible(&watch, show_watch);
         clock_screen_update(&clock_view, show_clock && active == clock_view.screen);
         stopwatch_screen_update(&stopwatch_view, show_clock && active == stopwatch_view.screen);
 

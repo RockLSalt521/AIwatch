@@ -1,6 +1,7 @@
 /* 虚拟时钟验证菜单导航、翻页吸附、分块和最终像素，不用于计算实机帧率。 */
 #include "app/display_port.h"
 #include "lcd.h"
+#include "ui/components/p6_art.h"
 #include "ui/screens/apps_screen.h"
 #include "ui/screens/stats_screen.h"
 
@@ -15,6 +16,7 @@ static uint32_t tick = 1;
 static lv_indev_data_t finger;
 static struct stats_screen_view stats;
 static lv_display_t *display;
+static lv_obj_t *title_ref;
 static uint16_t panel[LCD_HEIGHT][LCD_WIDTH];
 static unsigned frames, chunks, pixels, open_chunks;
 
@@ -119,13 +121,84 @@ static unsigned image(void)
     return value;
 }
 
+/* 用隐藏的参照图取资源地址，不修改待测菜单的标题和布局。 */
+static void check_title(lv_obj_t *apps, enum p6_icon name)
+{
+    CHECK(lv_screen_active() == apps);
+    p6_set_image(title_ref, name);
+    lv_obj_t *title = lv_obj_get_child(apps, 0);
+    CHECK(title && lv_image_get_src(title) == lv_image_get_src(title_ref));
+}
+
+/* 图标独占的黑底方框。单看整屏校验值无法区分标题替换和图标缩小。 */
+static unsigned icon_pixels(int cx, int cy, int half)
+{
+    unsigned count = 0;
+    for (int y = cy - half; y < cy + half; ++y)
+        for (int x = cx - half; x < cx + half; ++x) count += panel[y][x] != 0;
+    return count;
+}
+
+static void press_icon(lv_obj_t *apps, int x, int y, enum p6_icon name)
+{
+    check_title(apps, P6_TITLE);
+    int half = name == P6_NAME_RUN ? 29 : name == P6_NAME_BACK ? 17 : 23;
+    unsigned normal = icon_pixels(x, y, half);
+    press(x, y, 110);
+    check_title(apps, name);
+    unsigned pressed = icon_pixels(x, y, half);
+    CHECK(pressed > 0 && pressed < normal);
+}
+
+static void cancel_press(lv_obj_t *apps, int x, int y, enum p6_icon name, unsigned menu)
+{
+    press_icon(apps, x, y, name);
+    /* 仍在同一命中圈内，超过 14 px 就应在松手前还原。滑回来也不能重新激活。 */
+    press(x + 15, y, 100);
+    check_title(apps, P6_TITLE);
+    CHECK(image() == menu);
+    press(x, y, 65);
+    release_for(300);
+    CHECK(lv_screen_active() == apps && image() == menu);
+}
+
+static void close_menu(lv_obj_t *home, lv_obj_t *apps)
+{
+    press_icon(apps, 29, 28, P6_NAME_BACK);
+    unsigned expanded = icon_pixels(49, 114, 23);
+    bool folded = false;
+    finger.state = LV_INDEV_STATE_RELEASED;
+    for (int i = 0; i < 30; ++i) {
+        advance(10);
+        if (lv_screen_active() == apps && icon_pixels(49, 114, 23) < expanded) folded = true;
+    }
+    CHECK(folded && lv_screen_active() == home);
+}
+
+/* Info 的内容在本屏内短距离移动。允许不同的刷新相位，不依赖某一帧的坐标。 */
+static void release_info(lv_obj_t *info, lv_obj_t *target)
+{
+    lv_obj_t *back = lv_obj_get_child(info, -1);
+    CHECK(back);
+    bool shifted = false;
+    finger.state = LV_INDEV_STATE_RELEASED;
+    for (int i = 0; i < 30; ++i) {
+        advance(10);
+        if (lv_screen_active() == info && lv_obj_get_style_translate_x(back, LV_PART_MAIN) > 0)
+            shifted = true;
+    }
+    CHECK(shifted && lv_screen_active() == target);
+    if (target == info) CHECK(lv_obj_get_style_translate_x(back, LV_PART_MAIN) == 0);
+}
+
 static unsigned check_opening(lv_obj_t *home, lv_obj_t *apps)
 {
-    /* 展开约 250 ms。中心图标在展开期间也不能响应短按。 */
+    /* 展开期间，中心图标也不能响应短按或切换标题。 */
     tap(118, 130);
-    CHECK(lv_screen_active() == apps);
+    check_title(apps, P6_TITLE);
     unsigned opening = image();
     press(120, 155, 65);
+    check_title(apps, P6_TITLE);
     release_for(350);
     CHECK(lv_screen_active() == apps && image() != opening);
     unsigned settled = image();
@@ -134,25 +207,23 @@ static unsigned check_opening(lv_obj_t *home, lv_obj_t *apps)
     CHECK(!pixels && !open_chunks);
 
     /* 再次从表盘展开。在动画中按下，展开结束后才松手。 */
-    tap(29, 28);
-    CHECK(lv_screen_active() == home);
+    close_menu(home, apps);
     tap(118, 130);
     CHECK(lv_screen_active() == apps && image() != settled);
     press(120, 155, 230);
     release_for(150);
     CHECK(lv_screen_active() == apps && image() == settled);
 
-    /* 空白、长按、滑离后回到按下点，都不应打开应用。 */
+    /* 空白、长按、拖离均应恢复静态菜单。 */
     tap(10, 270);
-    CHECK(lv_screen_active() == apps);
-    press(120, 155, 800);
-    release_for(100);
-    CHECK(lv_screen_active() == apps);
-    press(120, 155, 65);
-    press(142, 155, 65);
-    press(120, 155, 65);
-    release_for(100);
     CHECK(lv_screen_active() == apps && image() == settled);
+    press_icon(apps, 120, 155, P6_NAME_RUN);
+    advance(700);
+    release_for(200);
+    check_title(apps, P6_TITLE);
+    CHECK(image() == settled);
+    cancel_press(apps, 120, 155, P6_NAME_RUN, settled);
+    cancel_press(apps, 29, 28, P6_NAME_BACK, settled);
     return settled;
 }
 
@@ -186,6 +257,8 @@ int main(void)
     lv_indev_set_display(pointer, display);
     lv_indev_set_read_cb(pointer, source);
     lv_obj_t *home = lv_screen_active();
+    title_ref = p6_image(home, P6_TITLE);
+    lv_obj_set_hidden(title_ref, true);
     lv_obj_t *info = lv_obj_create(NULL), *settings = lv_obj_create(NULL);
     lv_obj_t *clock_page = lv_obj_create(NULL), *voice = lv_obj_create(NULL);
     lv_obj_t *health = lv_obj_create(NULL), *motion = lv_obj_create(NULL);
@@ -200,18 +273,26 @@ int main(void)
     advance(100);
     CHECK(!pixels && !chunks && !open_chunks);
     unsigned menu = check_opening(home, apps);
-    const struct { int x, y; lv_obj_t *screen; } entries[] = {
-        {120, 155, motion}, {120, 73, clock_page}, {191, 114, health},
-        {191, 196, voice},  {120, 237, settings},  {49, 196, info},
+    const struct { int x, y; enum p6_icon name; lv_obj_t *screen; } entries[] = {
+        {120, 155, P6_NAME_RUN, motion}, {120, 73, P6_NAME_CLOCK, clock_page},
+        {191, 114, P6_NAME_HEALTH, health}, {191, 196, P6_NAME_VOICE, voice},
+        {120, 237, P6_NAME_SETTINGS, settings},
     };
     for (size_t i = 0; i < sizeof entries / sizeof entries[0]; ++i) {
-        tap(entries[i].x, entries[i].y);
+        press_icon(apps, entries[i].x, entries[i].y, entries[i].name);
+        release_for(100);
         CHECK(lv_screen_active() == entries[i].screen);
         tap(120, 234);
         /* 从应用返回后，100 ms 内应已恢复完整菜单，不重播展开。 */
         CHECK(lv_screen_active() == apps && image() == menu);
     }
-    tap(49, 114);
+    press_icon(apps, 49, 196, P6_NAME_INFO);
+    release_info(info, info);
+    press(120, 234, 90);
+    release_info(info, apps);
+    CHECK(image() == menu);
+    press_icon(apps, 49, 114, P6_NAME_STATS);
+    release_for(100);
     CHECK(lv_screen_active() == stats.screen && stats.page == 0);
     unsigned today = image();
     swipe_stats(1, 1);
@@ -239,9 +320,8 @@ int main(void)
     CHECK(image() == today);
     tap(48, 26);
     CHECK(lv_screen_active() == apps && image() == menu);
-    tap(29, 28);
-    CHECK(lv_screen_active() == home);
+    close_menu(home, apps);
     lv_deinit();
-    puts("[PASS] Apps opening, touch guards, seven routes and back, Stats swipes, snap, labels and pixels");
+    puts("[PASS] Apps opening, press feedback, touch guards, seven routes, Info slide, fold and Stats swipes");
     return 0;
 }

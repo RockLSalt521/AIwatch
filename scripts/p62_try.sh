@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# 手工试跑。闹钟和倒计时无法跨进程保留，务必先确认没有重要任务。
+set -euo pipefail
+cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
+build=build/p62/cmake
+unit=aiwatch-ui.service
+if [[ ! -x "$build/aiwatch_ui" || ! -x "$build/p62_demo" ]]; then
+    echo "请先运行 bash scripts/p62_check.sh" >&2
+    exit 1
+fi
+require_service() {
+    if ! systemctl is-active --quiet "$unit" ||
+       [[ "$(pgrep -x aiwatch_ui || true)" != "$(systemctl show "$unit" -p MainPID --value)" ]]; then
+        echo "请先确认只有开机服务运行且状态为 active。" >&2
+        exit 1
+    fi
+}
+require_service
+echo "试跑会暂时停止开机服务，中断当前计时和闹钟。Ctrl+C 退出并恢复服务。"
+echo "示例库为 6420 / 8000 步、32 分钟，抬腕 ON，屏幕轴 -Z，15 秒熄屏。"
+sudo -v
+db=$(sudo "$build/p62_demo" --sample)
+[[ $db =~ ^/run/aiwatch-p62-[[:alnum:]]{6}/test\.db$ ]] || exit 1
+echo "临时数据库 $db"
+require_service
+restore() {
+    echo "正在恢复开机服务"
+    if ! sudo systemctl start "$unit" || ! systemctl is-active "$unit"; then
+        echo "恢复失败，请执行 sudo systemctl start $unit 并检查状态。" >&2
+        exit 1
+    fi
+}
+trap restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+sudo systemctl stop "$unit"
+if pgrep -x aiwatch_ui >/dev/null; then
+    echo "仍有 UI 实例，取消试跑。" >&2
+    exit 1
+fi
+sudo env AIWATCH_DB_PATH="$db" AIWATCH_TRUST_CLOCK=1 \
+    AIWATCH_ASR_MODEL_DIR=/opt/aiwatch/models/vosk-model-small-cn-0.22 \
+    "$build/aiwatch_ui"

@@ -74,3 +74,17 @@ if(AIWATCH_VOSK_DIR)
     target_compile_definitions(aiwatch_ui PRIVATE AIWATCH_HAVE_VOSK=1)
     target_link_libraries(aiwatch_ui PRIVATE Vosk::Vosk PkgConfig::JSON_C)
 endif()
+
+# 仅由 P6.2 独立检查构建，不链接到开机程序。
+add_executable(p62_demo EXCLUDE_FROM_ALL
+    "${PROJECT_SOURCE_DIR}/tests/p62_demo.c"
+    storage/storage_service.c
+    statistics/statistics_service.c
+)
+set_target_properties(p62_demo PROPERTIES
+    C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
+)
+target_include_directories(p62_demo PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_compile_options(p62_demo PRIVATE -Wall -Wextra)
+target_link_libraries(p62_demo PRIVATE SQLite::SQLite3)

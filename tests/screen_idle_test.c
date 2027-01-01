@@ -64,6 +64,93 @@ static void step(unsigned ms, bool touch)
     screen_idle_update(&idle, display, touch);
 }
 
+static int marker_left(void)
+{
+    lv_obj_update_layout(home);
+    return lv_obj_get_x(watch.marker);
+}
+
+static void wrist_wake(void)
+{
+    step(15001, true);
+    step(50, true);
+    CHECK(!lit && lv_timer_get_paused(watch.clock_timer));
+    screen_idle_request_wake(&idle, display);
+    watchface_wrist_wake(&watch);
+    step(1, true);
+    CHECK(lit && !idle.wake_pending && !watch.wrist_pending);
+}
+
+static void check_wrist_light(lv_obj_t *other)
+{
+    struct stats_day *day = &saved.week[STATS_TODAY];
+    day->goal = 8000;
+    /* 跨分钟抬腕，时间与统计先就绪，只有光点尚在起点。 */
+    step(15001, true);
+    step(60001, true);
+    CHECK(!lit);
+    unsigned old_reads = reads, old_snapshots = snapshots;
+    screen_idle_request_wake(&idle, display);
+    watchface_wrist_wake(&watch);
+    watchface_wrist_wake(&watch); /* 同一轮多次通知仍只消费一次。 */
+    step(1, true);
+    CHECK(lit && watch.shown_minute == 480 + (int)(tick / 60000));
+    CHECK(!strcmp(lv_label_get_text(watch.steps), "6,420"));
+    CHECK(marker_left() == 3 && lv_anim_get(watch.marker, NULL));
+    step(150, true);
+    CHECK(marker_left() > 90 && marker_left() < 178); /* ease-out，中途已过半。 */
+    step(190, true);
+    CHECK(marker_left() == 178 && !lv_anim_get(watch.marker, NULL));
+    CHECK(reads == old_reads + 1 && snapshots == old_snapshots + 1);
+    lv_refr_now(display);
+    unsigned old_writes = writes;
+    step(400, true);
+    lv_refr_now(display);
+    CHECK(writes == old_writes);
+
+    /* 达标截断，按下即到终点，离页或数据失效时也要立刻取消。 */
+    day->goal = 6000;
+    wrist_wake();
+    CHECK(marker_left() == 3);
+    step(80, true);
+    lv_obj_send_event(home, LV_EVENT_PRESSED, NULL);
+    CHECK(marker_left() == 222 && !lv_anim_get(watch.marker, NULL));
+    lv_obj_send_event(home, LV_EVENT_RELEASED, NULL);
+    wrist_wake();
+    CHECK(lv_anim_get(watch.marker, NULL));
+    lv_screen_load(other);
+    CHECK(!lv_anim_get(watch.marker, NULL));
+    lv_screen_load(home);
+    CHECK(marker_left() == 222 && !lv_anim_get(watch.marker, NULL));
+
+    wrist_wake();
+    day->date[9] = '1';
+    watchface_refresh(&watch);
+    CHECK(lv_obj_is_hidden(watch.marker) && !lv_anim_get(watch.marker, NULL));
+    wrist_wake();
+    CHECK(lv_obj_is_hidden(watch.marker) && !lv_anim_get(watch.marker, NULL));
+    day->date[9] = '0';
+    watchface_refresh(&watch);
+    CHECK(marker_left() == 222 && !lv_anim_get(watch.marker, NULL));
+    day->goal = 0;
+    wrist_wake();
+    CHECK(lv_obj_is_hidden(watch.marker) && !lv_anim_get(watch.marker, NULL));
+    day->goal = 8000;
+    saved.today = day->steps = 0;
+    wrist_wake();
+    CHECK(!lv_obj_is_hidden(watch.marker) && marker_left() == 3);
+    CHECK(!lv_anim_get(watch.marker, NULL));
+
+    /* 熄屏中止动画。恢复可见但没有抬腕请求时直接显示真实进度。 */
+    saved.today = day->steps = 6420;
+    wrist_wake();
+    CHECK(lv_anim_get(watch.marker, NULL));
+    watchface_set_visible(&watch, false);
+    CHECK(!lv_anim_get(watch.marker, NULL));
+    watchface_set_visible(&watch, true);
+    CHECK(marker_left() == 178 && !lv_anim_get(watch.marker, NULL));
+}
+
 int main(void)
 {
     lv_init();
@@ -138,6 +225,7 @@ int main(void)
     CHECK(reads == old_reads);
     lv_screen_load(home);
     CHECK(reads > old_reads);
+    check_wrist_light(other);
 
     /* 反复熄屏与唤醒，检查 LVGL 的失效计数保持配对。 */
     for (int i = 0; i < 3; ++i) {
@@ -165,6 +253,6 @@ int main(void)
     CHECK(!lit);
     screen_idle_stop(&idle);
     lv_deinit();
-    puts("[PASS] Screen idle: no hidden writes, clock sync, touch guard, wake, keep-awake");
+    puts("[PASS] Screen idle: no hidden writes, clock sync, touch guard, wake, keep-awake, wrist light");
     return 0;
 }
